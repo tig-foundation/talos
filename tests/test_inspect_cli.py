@@ -218,15 +218,18 @@ def test_every_documented_key_is_in_the_output(tmp_path, monkeypatch, capsys):
     assert set(keys) == set(SECTIONS)
     assert all(len(v) >= 8 for v in keys.values())  # guards a parser that finds nothing
     # J: best #2, confirmed by a `won` event with a held-out delta, nodes with per-track
-    # deltas, and still "researching" with a pending job, so every documented path has a
-    # non-null parent.
+    # deltas, and still "researching" with a pending job and a confirmed candidate, so every
+    # documented path has a non-null parent.
     nodes = [{"id": i, "chain": 0, "parent": i - 1, "family": "f", "title": f"title {i}",
               "outcome": "improved", "score": 0.1, "tracks": {"t": 0.1}} for i in (1, 2)]
-    make_run(tmp_path / "runs" / "J", [{"iteration": 1}, {"iteration": 2, "against": 1}],
-             nodes=nodes, best=2, confirmed=[2], status="researching",
-             pending_job={"purpose": 3, "hypothesis": {"title": "next"}, "files": {}},
-             timeline=[{"kind": "won", "iteration": 2,
-                        "holdout": {"mean_rel_delta": 0.04, "worst_rel_delta": 0.01}}])
+    _, st, store = make_run(
+        tmp_path / "runs" / "J", [{"iteration": 1}, {"iteration": 2, "against": 1}],
+        nodes=nodes, best=2, confirmed=[2], status="researching",
+        pending_job={"purpose": 3, "hypothesis": {"title": "next"}, "files": {}},
+        timeline=[{"kind": "won", "iteration": 2,
+                   "holdout": {"mean_rel_delta": 0.04, "worst_rel_delta": 0.01}}])
+    st.confirmed_best = st.best
+    store.save(st)
     monkeypatch.chdir(tmp_path)
     for heading, argv in SECTIONS.items():
         assert cli.main(argv) == 0
