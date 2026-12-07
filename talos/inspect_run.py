@@ -186,6 +186,13 @@ def job_detail(run: Run, now: float) -> dict:
                 "mean_rel_delta": _best_delta(state),
                 "holdout_status": holdout_status(state, it),
                 "holdout_mean_rel_delta": holdout_points(run.timeline).get(it)}
+    confirmed_best = None
+    if state.confirmed_best is not None:
+        kept = state.confirmed_best
+        confirmed_best = {"iteration": kept.iteration, "title": kept.hypothesis.get("title", ""),
+                          "mean_rel_delta": kept.delta.get("mean_rel_delta"),
+                          "holdout_mean_rel_delta": holdout_points(run.timeline).get(
+                              kept.iteration)}
     pending = None
     if state.pending_job is not None:
         hyp = state.pending_job.get("hypothesis")
@@ -202,6 +209,7 @@ def job_detail(run: Run, now: float) -> dict:
         "hardware": state.hardware,
         "scoring": {"requested": spec.scoring, "actual": state.scoring},
         "best": best,
+        "confirmed_best": confirmed_best,
         "budget": {"iterations": _cap(eff.iterations, state.spend.iterations, as_float=False),
                    "hours": _cap(eff.hours, hours_spent(run, now)),
                    "usd": _cap(eff.usd, llm_usd),
@@ -391,6 +399,11 @@ def format_job_detail(d: dict) -> str:
             held += f" ({_pct(b['holdout_mean_rel_delta'])})"
         lines.append(f"best: #{b['iteration']} {_pct(b['mean_rel_delta'])} training, "
                      f"held-out {held}: {b['title']}")
+    c = d["confirmed_best"]
+    if c is not None and (b is None or c["iteration"] != b["iteration"]):
+        # the candidate the package ships, when research went on past it
+        lines.append(f"confirmed: #{c['iteration']} {_pct(c['mean_rel_delta'])} training, "
+                     f"held-out {_pct(c['holdout_mean_rel_delta'])}: {c['title']}")
     from talos.cli import _llm_spend_text
 
     lines.append("budget:")

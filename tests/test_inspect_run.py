@@ -388,3 +388,44 @@ def test_diff_is_not_truncated(tmp_path):
     big = "".join(f"line {i}\n" for i in range(200_000))
     run = _run(tmp_path, best=1, iteration_files={1: {"mod.rs": big}})
     assert iteration_diff(run, "best", "baseline").count("\n+line ") == 200_000
+
+
+def _run_with_confirmed(tmp_path, confirmed_at):
+    """best #4; confirmed_best at `confirmed_at` (or None), with a `confirmed` event for #2."""
+    from dataclasses import replace
+    spec, st, store = make_run(
+        tmp_path / "runs" / "J", [{"iteration": i} for i in range(1, 5)], best=4,
+        confirmed=[2], status="won", stop_reason="iterations",
+        timeline=[{"kind": "confirmed", "iteration": 2,
+                   "holdout": {"mean_rel_delta": 0.01, "worst_rel_delta": 0.0}}])
+    if confirmed_at is not None:
+        st.confirmed_best = replace(st.best, iteration=confirmed_at,
+                                    delta={"mean_rel_delta": 0.03},
+                                    hypothesis={"title": "the confirmed one"})
+        store.save(st)
+    return load_run(tmp_path / "runs", "J")
+
+
+def test_job_detail_reports_the_confirmed_candidate(tmp_path):
+    # mutation: reading state.best for the field reports #4, which was never confirmed
+    d = job_detail(_run_with_confirmed(tmp_path, 2), now=T0 + 10**6)
+    assert d["confirmed_best"] == {"iteration": 2, "title": "the confirmed one",
+                                   "mean_rel_delta": 0.03, "holdout_mean_rel_delta": 0.01}
+    assert d["best"]["iteration"] == 4
+    # mutation: the text view leaving the confirmed candidate out
+    assert "confirmed: #2 +3.000% training, held-out +1.000%: the confirmed one" in \
+        format_job_detail(d)
+
+
+def test_job_detail_confirmed_best_is_none_when_unset(tmp_path):
+    # mutation: emitting the key only when set breaks the JSON contract
+    d = job_detail(_run_with_confirmed(tmp_path, None), now=T0 + 10**6)
+    assert "confirmed_best" in d and d["confirmed_best"] is None
+    assert "confirmed: #" not in format_job_detail(d)
+
+
+def test_job_detail_text_skips_the_confirmed_line_when_it_is_the_best(tmp_path):
+    # mutation: printing it whenever set repeats the best line
+    d = job_detail(_run_with_confirmed(tmp_path, 4), now=T0 + 10**6)
+    assert d["confirmed_best"]["iteration"] == 4
+    assert "confirmed: #" not in format_job_detail(d)
