@@ -14,6 +14,9 @@ from talos.types import NonceResult, NonceSet
 STATUSES = ("queued", "measuring_baseline", "researching", "confirming", "paused",
             "won", "exhausted", "failed", "cancelled")
 TERMINAL = {"won", "exhausted", "failed", "cancelled"}
+# The stop reason of a job that ended on its first held-out pass (`talos run --stop-on-win`, and
+# every won job from before that flag). A won job with any other stop reason ran out of budget.
+WIN_STOP_REASON = "beat baseline on training and held-out nonces"
 
 
 @dataclass
@@ -49,6 +52,9 @@ class JobSpec:
     search: str = "greedy"  # `talos run --search`: "greedy" or "anneal"
     chains: int = 1  # `talos run --chains`: independent annealing chains
     anneal: dict | None = None  # AnnealSettings.to_dict(); None unless search == "anneal"
+    # `talos run --stop-on-win`: end the run at the first held-out pass instead of running to
+    # the budget. False for a job.json written before the flag.
+    stop_on_win: bool = False
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -161,6 +167,10 @@ class JobState:
     # resumed from, and what it added. job.json keeps the budget the job started with;
     # talos/budget.py::effective_budget adds these to it.
     budget_extensions: list[dict] = field(default_factory=list)
+    # The candidate the package ships: the confirmed pass with the best training delta. `best`
+    # stays the research parent and the bar, so it can move on to an unconfirmed candidate.
+    # None until a pass, and for a state.json written before this field.
+    confirmed_best: Candidate | None = None
 
     @classmethod
     def fresh(cls, spend: Spend) -> "JobState":
@@ -180,7 +190,8 @@ class JobState:
                 "fuel_budgets_us": self.fuel_budgets_us, "validations": self.validations,
                 "nodes": [n.to_dict() for n in self.nodes],
                 "chains": [c.to_dict() for c in self.chains],
-                "budget_extensions": self.budget_extensions}
+                "budget_extensions": self.budget_extensions,
+                "confirmed_best": self.confirmed_best.to_dict() if self.confirmed_best else None}
 
     @classmethod
     def from_dict(cls, d: dict) -> "JobState":
@@ -198,7 +209,19 @@ class JobState:
                    validations=d.get("validations", []),
                    nodes=[Node.from_dict(n) for n in d.get("nodes", [])],
                    chains=[Chain.from_dict(c) for c in d.get("chains", [])],
-                   budget_extensions=d.get("budget_extensions", []))
+                   budget_extensions=d.get("budget_extensions", []),
+                   confirmed_best=(Candidate.from_dict(d["confirmed_best"])
+                                   if d.get("confirmed_best") else None))
+
+
+def shipped(state: JobState) -> Candidate | None:
+    """The candidate a package ships: the confirmed one if there is one, else the training best."""
+    return state.confirmed_best or state.best
+
+
+def stopped_on_win(state: JobState) -> bool:
+    """Whether the job ended on a held-out pass (`--stop-on-win`) rather than on its budget."""
+    return state.status == "won" and state.stop_reason == WIN_STOP_REASON
 
 
 def _atomic_write(path: Path, text: str) -> None:

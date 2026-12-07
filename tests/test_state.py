@@ -5,7 +5,8 @@ import pytest
 
 from talos.budget import Budget, Spend
 from talos.lineage import AnnealSettings, Chain, Node
-from talos.state import JobSpec, JobState, JobStore, TERMINAL
+from talos.state import (WIN_STOP_REASON, Candidate, JobSpec, JobState, JobStore, TERMINAL,
+                         shipped, stopped_on_win)
 from talos.types import NonceSet
 
 
@@ -227,3 +228,45 @@ def test_budget_extensions_default_and_round_trip():
     st = JobState.fresh(Spend(started_at=0.0))
     st.budget_extensions = [entry]
     assert JobState.from_dict(st.to_dict()).budget_extensions == [entry]
+
+
+def test_spec_stop_on_win_defaults_false_and_round_trips():
+    # mutation: defaulting to True, or dropping the field from to_dict, changes old jobs' stop
+    d = spec().to_dict()
+    d.pop("stop_on_win")
+    assert JobSpec.from_dict(d).stop_on_win is False
+    on = replace(spec(), stop_on_win=True)
+    assert JobSpec.from_dict(on.to_dict()).stop_on_win is True
+
+
+def test_confirmed_best_round_trips_and_old_state_loads_none():
+    # mutation: not serializing confirmed_best loses the confirmed candidate on resume
+    st = JobState.fresh(Spend(started_at=0.0))
+    st.confirmed_best = Candidate(4, {"mod.rs": "x"}, "a", [], {"mean_rel_delta": 0.01},
+                                  {"title": "t"})
+    back = JobState.from_dict(json.loads(json.dumps(st.to_dict())))
+    assert back.confirmed_best.iteration == 4 and back.confirmed_best.files == {"mod.rs": "x"}
+    old = st.to_dict()
+    old.pop("confirmed_best")
+    assert JobState.from_dict(old).confirmed_best is None
+
+
+def test_shipped_prefers_the_confirmed_candidate():
+    # mutation: returning best first ships an unconfirmed later candidate
+    st = JobState.fresh(Spend(started_at=0.0))
+    st.best = Candidate(2, {}, "", [], {}, {})
+    assert shipped(st).iteration == 2
+    st.confirmed_best = Candidate(1, {}, "", [], {}, {})
+    assert shipped(st).iteration == 1
+    st.best = None
+    assert shipped(st).iteration == 1
+
+
+@pytest.mark.parametrize("status,reason,expected", [
+    ("won", WIN_STOP_REASON, True), ("won", "iterations", False),
+    ("exhausted", WIN_STOP_REASON, False), ("won", None, False)])
+def test_stopped_on_win(status, reason, expected):
+    # mutation: checking status alone makes a budget-ended won job non-resumable
+    st = JobState.fresh(Spend(started_at=0.0))
+    st.status, st.stop_reason = status, reason
+    assert stopped_on_win(st) is expected
