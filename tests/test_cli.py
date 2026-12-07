@@ -612,11 +612,12 @@ def test_won_job_that_ran_out_of_budget_continues_with_add(tmp_path, monkeypatch
     out = capsys.readouterr().out
     # mutation: no add-budget hint for a won job that ran out of budget
     assert "already won; nothing to resume" in out and "--add-iterations" in out
+    # mutation: leaving "won" out of the resume's stopped statuses keeps the job terminal, so
+    # Loop.run returns at once and iterations stay 5
     assert cli.main(["run", "--resume", run_dir.name, "--add-iterations", "2"]) == 0
     st = json.loads((run_dir / "state.json").read_text())
     assert st["spend"]["iterations"] == 7 and st["status"] == "won"
     assert st["budget_extensions"][0]["previous_status"] == "won"
-    # mutation: the resume dropping confirmed_best (a reset to a fresh slot)
     assert st["confirmed_best"]["iteration"] == 7
 
 
