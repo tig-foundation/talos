@@ -15,6 +15,7 @@ from talos.challenges import CHALLENGES, DEV_IMAGE_TAG
 from talos.config import (Config, ConfigError, load, resolve_api_key, resolve_c3_api_key,
                           save)
 from talos.mainnet import MainnetError, TrackHyperparameters
+from talos.state import WIN_STOP_REASON
 from talos.types import CompileResult
 
 
@@ -285,7 +286,7 @@ def test_fake_run_end_to_end_wins_and_packages(tmp_path, monkeypatch, capsys):
     fake_config(tmp_path)
     # metered: the spend below counts the metered path's calls (native adds calibration and
     # validation; test_fake_native_run_validates_its_best_and_wins covers that path)
-    rc = fake_run(monkeypatch, ["--scoring", "metered"])
+    rc = fake_run(monkeypatch, ["--scoring", "metered", "--stop-on-win"])
     out = capsys.readouterr().out
     assert rc == 0
     assert "Status: won" in out
@@ -487,12 +488,14 @@ def test_resume_of_finished_job_and_of_missing_job(tmp_path, monkeypatch, capsys
     # without the job.json check --resume mkdirs a stray empty run directory
     monkeypatch.chdir(tmp_path)
     fake_config(tmp_path)
-    assert fake_run(monkeypatch) == 0
+    assert fake_run(monkeypatch, extra=["--stop-on-win"]) == 0
     run_dir = next((tmp_path / "runs").glob("*/job.json")).parent
     capsys.readouterr()
     assert cli.main(["run", "--resume", run_dir.name]) == 1
     out = capsys.readouterr().out
     assert "already won; nothing to resume" in out
+    # mutation: offering an extension for a job stopped on a win
+    assert "--add-iterations" not in out
     # mutation: the resume path re-packages but forgets to say where the code to submit is
     assert f"You can find the code to submit at {run_dir / 'package' / 'submission'}" in out
     assert cli.main(["run", "--resume", "20990101-000000-knapsack"]) == 2
@@ -542,13 +545,101 @@ def test_unconfirmed_candidate_gets_a_caveat_not_the_submit_hint(tmp_path, capsy
     # mutation: printing the won hint for it tells the user to submit code that lost on held-out
     pkg = tmp_path / "package"
     (pkg / "submission").mkdir(parents=True)
-    cli._print_submission_hint(types.SimpleNamespace(status=status, best=object()), pkg)
+    cli._print_submission_hint(types.SimpleNamespace(status=status, best=types.SimpleNamespace(
+        iteration=2), confirmed_best=None, confirmed=[]), pkg)
     out = capsys.readouterr().out
     assert "ready to submit" not in out
     # mutation: printing nothing hides where the unconfirmed candidate's code is
     assert out == (f"The best candidate is in {pkg / 'submission'}, but it has not beaten the "
                    f"baseline on the held-out nonces. Read {pkg / 'README.md'} before "
                    "submitting it.\n")
+
+
+def test_a_cancelled_run_with_a_confirmed_candidate_gets_the_submit_hint(tmp_path, capsys):
+    # mutation: keying the hint on status tells the user the confirmed code is unconfirmed
+    pkg = tmp_path / "package"
+    (pkg / "submission").mkdir(parents=True)
+    cli._print_submission_hint(types.SimpleNamespace(
+        status="cancelled", best=types.SimpleNamespace(iteration=3),
+        confirmed_best=types.SimpleNamespace(iteration=1), confirmed=[1]), pkg)
+    assert "You can find the code to submit at" in capsys.readouterr().out
+
+
+def test_fake_run_uses_the_whole_budget_by_default(tmp_path, monkeypatch, capsys):
+    # mutation: the CLI defaulting stop_on_win to True ends at iteration 1
+    monkeypatch.chdir(tmp_path)
+    fake_config(tmp_path)
+    assert fake_run(monkeypatch) == 0          # --budget-iterations 5; every fake edit passes
+    run_dir = next((tmp_path / "runs").glob("*/job.json")).parent
+    st = json.loads((run_dir / "state.json").read_text())
+    assert st["status"] == "won" and st["stop_reason"] == "iterations"
+    assert st["spend"]["iterations"] == 5 and st["confirmed_best"]["iteration"] == 5
+    out = capsys.readouterr().out
+    assert "confirmed: held-out" in out
+    # mutation: dropping the stop line from the summary hides which stop rule the job has
+    assert "stop:      when the budget runs out" in out
+
+
+def test_stop_on_win_flag_stops_at_the_first_pass(tmp_path, monkeypatch, capsys):
+    # mutation: not wiring the flag into JobSpec
+    monkeypatch.chdir(tmp_path)
+    fake_config(tmp_path)
+    assert fake_run(monkeypatch, extra=["--stop-on-win"]) == 0
+    run_dir = next((tmp_path / "runs").glob("*/job.json")).parent
+    assert json.loads((run_dir / "job.json").read_text())["stop_on_win"] is True
+    st = json.loads((run_dir / "state.json").read_text())
+    assert st["spend"]["iterations"] == 1 and st["stop_reason"] == WIN_STOP_REASON
+    # mutation: the summary line ignoring the flag
+    assert "stop:      at the first candidate confirmed on held-out" in capsys.readouterr().out
+
+
+def test_stop_on_win_is_refused_with_resume(tmp_path, monkeypatch, capsys):
+    # mutation: accepting it silently suggests the resumed job changed its stop rule
+    monkeypatch.chdir(tmp_path)
+    fake_config(tmp_path)
+    assert cli.main(["run", "--resume", "x", "--stop-on-win"]) == 2
+    assert "--stop-on-win is fixed when a job starts" in capsys.readouterr().err
+
+
+def test_won_job_that_ran_out_of_budget_continues_with_add(tmp_path, monkeypatch, capsys):
+    # mutation: keeping "won" terminal for resume refuses the extension
+    monkeypatch.chdir(tmp_path)
+    fake_config(tmp_path)
+    assert fake_run(monkeypatch) == 0
+    run_dir = next((tmp_path / "runs").glob("*/job.json")).parent
+    capsys.readouterr()
+    assert cli.main(["run", "--resume", run_dir.name]) == 1
+    out = capsys.readouterr().out
+    # mutation: no add-budget hint for a won job that ran out of budget
+    assert "already won; nothing to resume" in out and "--add-iterations" in out
+    assert cli.main(["run", "--resume", run_dir.name, "--add-iterations", "2"]) == 0
+    st = json.loads((run_dir / "state.json").read_text())
+    assert st["spend"]["iterations"] == 7 and st["status"] == "won"
+    assert st["budget_extensions"][0]["previous_status"] == "won"
+    # mutation: the resume dropping confirmed_best (a reset to a fresh slot)
+    assert st["confirmed_best"]["iteration"] == 7
+
+
+def test_confirmed_event_line_names_the_kept_candidate():
+    # on_event gets no iteration (loop.py::_event), so the payload carries `replaced`
+    h = {"mean_rel_delta": 0.01, "worst_rel_delta": 0.0}
+    kept = cli._event_line("confirmed", {"holdout": h, "shipped": 1, "replaced": False}, 200)
+    # mutation: dropping the suffix hides that the package still holds #1
+    assert kept.startswith("confirmed: held-out +1.000%") and kept.endswith("; package keeps #1")
+    new = cli._event_line("confirmed", {"holdout": h, "shipped": 2, "replaced": True}, 200)
+    assert "package keeps" not in new
+    # mutation: testing `not data.get("replaced")` shows the suffix for an event without the key
+    assert "package keeps" not in cli._event_line("confirmed", {"holdout": h}, 200)
+
+
+def test_confirmed_candidate_line_only_when_it_is_not_the_best():
+    # mutation: printing it always repeats the best line; never printing it hides the shipped #
+    best = types.SimpleNamespace(iteration=4, delta={"mean_rel_delta": 0.02})
+    conf = types.SimpleNamespace(iteration=2, delta={"mean_rel_delta": 0.01})
+    st = types.SimpleNamespace(best=best, confirmed_best=conf)
+    assert cli._confirmed_line(st) == "Confirmed candidate: #2 +1.000% (shipped in the package)"
+    assert cli._confirmed_line(types.SimpleNamespace(best=best, confirmed_best=best)) is None
+    assert cli._confirmed_line(types.SimpleNamespace(best=best, confirmed_best=None)) is None
 
 
 def test_no_hint_when_the_package_has_no_submission_folder(tmp_path, capsys):
@@ -3300,7 +3391,7 @@ def test_fake_template_anneal_chains_resume_reads_the_stored_challenge(
                         lambda system, user: prompts.append((system, user)) or script(system, user))
     rc = cli.main(["run", "--fake", "--yes", "--challenge", "energy_arbitrage", "--direction",
                    "go", "--start", "template", "--search", "anneal", "--chains", "2",
-                   "--budget-iterations", "2"])
+                   "--budget-iterations", "2", "--stop-on-win"])
     assert rc == 1
     run_dir = next((tmp_path / "runs").glob("*/job.json")).parent
     assert [n.id for n in JobStore(run_dir).load().nodes] == [1, 2]
@@ -3333,14 +3424,14 @@ def test_fake_template_anneal_chains_resume_reads_the_stored_challenge(
 def stopped_job(tmp_path, monkeypatch, status="exhausted", stop_reason="iterations",
                 extra=(), **state_kw):
     """A fake job whose 5-iteration cap is spent, stopped before any candidate; once resumed
-    the fake provider wins on its first iteration."""
+    the fake provider wins on its first iteration (the job is made with --stop-on-win)."""
     monkeypatch.chdir(tmp_path)
     fake_config(tmp_path)
-    assert fake_run(monkeypatch, extra) == 0
+    assert fake_run(monkeypatch, ["--stop-on-win", *extra]) == 0
     run_dir = next((tmp_path / "runs").glob("*/job.json")).parent
     st = json.loads((run_dir / "state.json").read_text())
     st.update(status=status, stop_reason=stop_reason, best=None, iteration=5, confirmed=[],
-              hypotheses=[], nodes=[], chains=[])
+              confirmed_best=None, hypotheses=[], nodes=[], chains=[])
     st["spend"]["iterations"] = 5
     st.update(state_kw)
     (run_dir / "state.json").write_text(json.dumps(st))
@@ -3466,9 +3557,10 @@ def test_add_flags_on_a_won_job_record_nothing(tmp_path, monkeypatch, capsys):
     # Review Focus 2. mutation: extending (and saving) before the won refusal records an entry
     # on a job that never runs again
     # mutation: extending before the won refusal without saving still prints "Budget extended"
+    # A job stopped on a win; a won job that ran out of budget takes --add-* (run-to-budget).
     monkeypatch.chdir(tmp_path)
     fake_config(tmp_path)
-    assert fake_run(monkeypatch) == 0
+    assert fake_run(monkeypatch, extra=["--stop-on-win"]) == 0
     run_dir = next((tmp_path / "runs").glob("*/job.json")).parent
     capsys.readouterr()
     assert cli.main(["run", "--resume", run_dir.name, "--add-iterations", "1"]) == 1

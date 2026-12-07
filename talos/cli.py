@@ -50,7 +50,7 @@ from talos.providers.pricing import estimate_cost
 from talos.prompts import WHOLE_FILE_FORMAT
 from talos.wizard import ask_choice, confirm
 from talos.scoring import NOISE_WORDS
-from talos.state import JobSpec, JobState, JobStore, user_tacit
+from talos.state import JobSpec, JobState, JobStore, shipped, stopped_on_win, user_tacit
 from talos.types import Usage
 
 BASELINE_CACHE = Path.home() / ".talos" / "baselines"
@@ -648,6 +648,12 @@ def _event_line(kind: str, data: dict, width: int = EVENT_LINE_WIDTH) -> str | N
         text = f"native scoring unavailable, scoring metered: {data['reason']}"
     elif kind == "won":
         text = f"won: {_holdout_text(data)}"
+    elif kind == "confirmed":
+        # A pass that does not end the run. `replaced` is False when the pass did not clear the
+        # confirmed candidate's training delta, so the package still holds the earlier one.
+        text = f"confirmed: {_holdout_text(data)}"
+        if data.get("replaced") is False:
+            text += f"; package keeps #{data['shipped']}"
     elif kind == "false_positive":
         text = f"not confirmed: {_holdout_text(data)}"
     elif kind == "llm_cost_unknown":
@@ -685,9 +691,11 @@ def execute_job(spec: JobSpec, store: JobStore, cfg: Config, resume: bool,
     from talos.package import build_package
     state = store.load() if resume else JobState.fresh(Spend(started_at=time.time()))
     if resume:
-        if state.status == "won" or (state.status == "exhausted" and not add):
+        # A won job that ran out of budget is continued like an exhausted one; a job stopped on
+        # its first held-out pass (--stop-on-win, and every won job from before that flag) is not.
+        if stopped_on_win(state) or (state.status in ("won", "exhausted") and not add):
             print(f"job {spec.job_id} already {state.status}; nothing to resume")
-            flag = ADD_FLAGS.get(state.stop_reason) if state.status == "exhausted" else None
+            flag = None if stopped_on_win(state) else ADD_FLAGS.get(state.stop_reason)
             if flag:
                 print(f"to continue it, add budget with {flag}")
             pkg = build_package(spec, state, store)
@@ -708,7 +716,7 @@ def execute_job(spec: JobSpec, store: JobStore, cfg: Config, resume: bool,
         previous = state.status
         # A hard-killed job (left researching, say) resumes without a shift: it was working
         # until it died, as far as its last save shows.
-        stopped = previous in ("cancelled", "failed", "paused", "exhausted")
+        stopped = previous in ("cancelled", "failed", "paused", "exhausted", "won")
         if stopped:
             # The wall-clock budget measures time the job was WORKING. started_at is shifted
             # forward by the pause (approximated as the time since the last save), or a job
@@ -883,6 +891,9 @@ def execute_job(spec: JobSpec, store: JobStore, cfg: Config, resume: bool,
         print(f"Best delta vs baseline: {final.best.delta['mean_rel_delta']:+.3%}")
     else:
         print("Best delta vs baseline: n/a (no candidate)")
+    confirmed = _confirmed_line(final)
+    if confirmed:
+        print(confirmed)
     llm = _llm_spend_text(spec.provider, spec.model, final.spend.llm_usd, why=True)
     print(f"LLM spend: {llm}   Compute spend (estimated): ${final.spend.compute_usd:.2f}")
     print(f"Package: {pkg}")
@@ -890,16 +901,28 @@ def execute_job(spec: JobSpec, store: JobStore, cfg: Config, resume: bool,
     return 0 if final.status == "won" else 1
 
 
+def _confirmed_line(state: JobState) -> str | None:
+    """The confirmed candidate when the package ships it instead of the training best."""
+    kept = state.confirmed_best
+    if kept is None or state.best is None or kept.iteration == state.best.iteration:
+        return None
+    return (f"Confirmed candidate: #{kept.iteration} {kept.delta['mean_rel_delta']:+.3%} "
+            "(shipped in the package)")
+
+
 def _print_submission_hint(state: JobState, pkg: Path) -> None:
     from talos.package import SUBMISSION_DIR
     # build_package decides whether there is a submission folder; follow what it wrote
     if not (pkg / SUBMISSION_DIR).is_dir():
         return
-    if state.status == "won":
+    # Whether the shipped candidate was confirmed, not the status: a cancelled or failed run
+    # can hold a confirmed candidate, and the package ships it.
+    sub = shipped(state)
+    if sub is not None and sub.iteration in state.confirmed:
         print(f"You can find the code to submit at {pkg / SUBMISSION_DIR}, fill out the template "
               "README.md to make it ready to submit to The Innovation Game!")
         return
-    # the best of a job that did not win is unconfirmed or a held-out false positive
+    # an unconfirmed candidate: never scored on held-out, or a held-out false positive
     print(f"The best candidate is in {pkg / SUBMISSION_DIR}, but it has not beaten the baseline "
           f"on the held-out nonces. Read {pkg / 'README.md'} before submitting it.")
 
@@ -923,7 +946,8 @@ def _new_job_id(root: Path, challenge: str, prefix: str = "") -> str:
 
 def _job_summary(*, job_id: str, challenge: str, scope: str, nonces: int, fuel: int,
                  cfg: Config, budget: Budget, start: str, search: str, chains: int,
-                 scoring: str, hp_line: str, backend: str, root: Path) -> str:
+                 scoring: str, hp_line: str, backend: str, root: Path,
+                 stop_on_win: bool = False) -> str:
     cs = CHALLENGES[challenge]
     warning = status_warning(cs)
     caps = []
@@ -950,6 +974,8 @@ def _job_summary(*, job_id: str, challenge: str, scope: str, nonces: int, fuel: 
         f"  search:    start {start}, {search}, {chains} chain(s), scoring {scoring}",
         f"  {hp_line}",
         f"  budget:    {budget_text}",
+        "  stop:      " + ("at the first candidate confirmed on held-out" if stop_on_win
+                          else "when the budget runs out"),
         f"  backend:   {backend} - {billing}" if cfg.provider != "fake" else
         f"  backend:   {billing}",
         f"  results:   {root / 'runs' / job_id}",
@@ -1005,6 +1031,10 @@ def _cmd_run(args, ask) -> int:
     if add and not args.resume:
         d = next(iter(add))
         print(f"{ADD_FLAGS[d]} only applies with --resume; use {BUDGET_FLAGS[d]} for a new job",
+              file=sys.stderr)
+        return 2
+    if args.stop_on_win and args.resume:
+        print("--stop-on-win is fixed when a job starts; it cannot be changed on --resume",
               file=sys.stderr)
         return 2
     # spec §11: --fake needs neither a config file nor network, so it must be resolved before
@@ -1270,7 +1300,7 @@ def _cmd_run(args, ask) -> int:
     print(_job_summary(job_id=job_id, challenge=challenge, scope=scope, nonces=nonces,
                        fuel=info.max_fuel, cfg=cfg, budget=budget, start=start, search=search,
                        chains=chains, scoring=scoring, hp_line=hp_line,
-                       backend=cfg.backend, root=root))
+                       backend=cfg.backend, root=root, stop_on_win=args.stop_on_win))
     # Nothing below this point has run yet: no image recommendation, no run directory, no bench.
     if not args.yes and not confirm(ask, "Start this job?", True):
         print("Not started.")
@@ -1288,7 +1318,8 @@ def _cmd_run(args, ask) -> int:
                    hyperparameters_source=hp_source, dev_image_tag=DEV_IMAGE_TAG,
                    scoring=scoring, start=start, search=search,
                    chains=chains,
-                   anneal=AnnealSettings().to_dict() if search == "anneal" else None)
+                   anneal=AnnealSettings().to_dict() if search == "anneal" else None,
+                   stop_on_win=args.stop_on_win)
     store = JobStore(root / "runs" / job_id)
     store.write_spec(spec)
     if docs is not None:
@@ -1331,7 +1362,8 @@ def cmd_demo(args, ask) -> int:
                    track=None, baseline_algorithm=algorithm,
                    hyperparameters=hyperparameters, hyperparameters_source=hp_source,
                    dev_image_tag=DEV_IMAGE_TAG, scoring="native", start="mainnet",
-                   search="greedy", chains=1, anneal=None)
+                   search="greedy", chains=1, anneal=None,
+                   stop_on_win=True)  # the demo's script ends on its win
     store = JobStore(root / "runs" / job_id)
     store.write_spec(spec)
     (store.run_dir / "tacit.md").write_text(user_tacit(direction),
@@ -1653,6 +1685,9 @@ def build_parser() -> argparse.ArgumentParser:
     budget.add_argument("--budget-iterations", type=int, help="cap on research iterations")
     budget.add_argument("--budget-compute-usd", type=float,
                         help="cap on backend compute spend in USD")
+    budget.add_argument("--stop-on-win", action="store_true",
+                        help="stop at the first candidate confirmed on held-out nonces instead "
+                             "of using the whole budget")
     search = r.add_argument_group("search")
     search.add_argument("--mode", choices=["single-shot", "agentic"],
                         help="how the LLM edits: one reply per iteration (single-shot) or an "

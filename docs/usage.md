@@ -67,6 +67,7 @@ Job summary
   search:    start mainnet, greedy, 1 chain(s), scoring native
   hyperparameters: 1/1 tracks from mainnet
   budget:    1 iterations, compute $20.00
+  stop:      when the budget runs out
   backend:   fake (in-process, no charge)
   results:   /home/you/.talos/workspace/runs/20261026-142231-knapsack
 ```
@@ -86,8 +87,16 @@ and the time left.
 [10:49:12] #1 scored +1.000% vs baseline (±0.250%, 4.0x noise, clear; worst track +1.000%, errors 0.0%, runtime x1.00)
 [10:49:12] #1 new best | best +1.000% | llm $0.02 | compute ≈$1.28 | 3.9h left
 [10:49:12] #1 confirming on held-out nonces
-[10:49:12] #1 won: held-out +1.000% vs baseline (worst track +1.000%)
+[10:49:12] #1 confirmed: held-out +1.000% vs baseline (worst track +1.000%)
 ```
+
+A candidate confirmed on the held-out nonces does not end the job: research goes on until a
+budget cap runs out, and the job then ends `won`. The package ships the confirmed candidate
+with the best training delta, not the most recent one: a later pass replaces it only if its
+training delta clears the confirmed one's (a higher mean, and the worst track no further
+below it than the challenge's track tolerance). A pass that does not replace it prints
+`; package keeps #N`. With `--stop-on-win` the job ends at the first pass instead, and the line
+reads `won:` in place of `confirmed:`.
 
 The `±` figure after a scored delta is the paired standard error of the mean delta over the
 nonces. `4.0x noise` is the size (absolute value) of the delta divided by that error, and the
@@ -153,24 +162,31 @@ Nothing is re-measured: the job keeps its baseline, nonces, hardware, calibratio
 candidate and lineage. An annealing job continues at the temperature its spend gives on the
 new total budget, rather than reheating. If another cap is still spent (say `--add-iterations`
 on a job out of hours), the extension is refused and names the flag to add. The `--add-*`
-flags also work on any job `--resume` accepts. A `won` job cannot be continued.
+flags also work on any job `--resume` accepts. A `won` job that ran out of budget continues
+the same way, keeping its confirmed candidate. A `won` job stopped by `--stop-on-win` cannot be
+continued.
 
 A job started before a TIG dev image upgrade may not resume after it; see
 [Upgrading the TIG dev image](maintainers.md#upgrading-the-tig-dev-image).
 
 ### Submit
 
-When a job ends with `Status: won`, the code to submit is in `runs/<job_id>/package/submission/`,
-next to a copy of TIG's submission `README.md` template. Fill out the template (algorithm name,
-copyright, submitter), then copy the folder's contents into
+When a job ends with `Status: won`, the code to submit is in `runs/<job_id>/package/submission/`.
+It is the confirmed candidate with the best training delta, which can be an earlier iteration
+than the training best: the package README then names the later iteration, whose code is in
+`runs/<job_id>/best/`. The confirmed candidate's own files are also in
+`runs/<job_id>/confirmed/`. The submission folder holds a copy of TIG's submission `README.md`
+template next to the code. Fill out the template (algorithm name, copyright, submitter), then
+copy the folder's contents into
 `tig-algorithms/src/<challenge>/<your_name>/` in a monorepo checkout.
 `runs/<job_id>/package/README.md` lists the steps. `evidence_draft.md` in the same directory
 is a partly filled-in advance-evidence template. You submit it yourself; Talos does not.
 
-A job that ends any other way still writes a package with its best candidate in
-`runs/<job_id>/package/submission/`, but that candidate has not beaten the baseline on
-held-out nonces, and the package README says so. The last line of the run's output says the
-same instead of telling you to submit it.
+A job that is cancelled or fails after a candidate was confirmed still ships that candidate,
+and the last line of the output tells you to submit it. A job with no confirmed candidate still
+writes a package with its best candidate in `runs/<job_id>/package/submission/`, but that
+candidate has not beaten the baseline on held-out nonces, and the package README says so. The
+last line of the run's output says the same instead of telling you to submit it.
 
 ## Command reference
 
@@ -366,6 +382,7 @@ that is not tested.
 | `--budget-hours N` | Wall-clock cap in hours. |
 | `--budget-iterations N` | Iteration cap. |
 | `--budget-compute-usd N` | Estimated compute spend cap in USD. |
+| `--stop-on-win` | End the job at the first candidate confirmed on held-out nonces, instead of researching until a budget cap runs out. Fixed when the job starts: refused with `--resume`. |
 | `--resume JOB_ID` | Continue a job that was interrupted, cancelled, paused or failed, or an `exhausted` job given an `--add-*` flag. Cannot change its mode, track, hyperparameters, nonces, start, search or chains. |
 | `--add-iterations N` | Adds N to the job's iteration cap. Only with `--resume`; refused for a cap the job was started without. |
 | `--add-hours N` | Adds N to the job's wall-clock cap. Only with `--resume`; refused for a cap the job was started without. |
@@ -437,7 +454,7 @@ reports no cost), and the only budget is `--budget-usd` (a dollar cap it could n
 the mainnet challenge id no longer matches `talos/challenges.py`; mainnet gives no fuel
 budget for the challenge; or, on C3, the challenge's dev image tag is not on GHCR.
 
-Exit code 0 when the job ends `won`, or when you decline the confirmation; 1 when it ends any other way, or when the mainnet or
+Exit code 0 when the job ends `won` (at least one candidate was confirmed on held-out nonces), or when you decline the confirmation; 1 when it ends any other way, or when the mainnet or
 dev image check stops it; 2 for invalid arguments, a missing config, or a missing API key. 130 when an interrupt lands outside the research
 loop. Before the loop, a job already written under `runs/` is left `cancelled` and `--resume`
 continues it; after the loop (while the package is written) the job keeps the status it stopped
