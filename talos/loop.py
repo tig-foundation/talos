@@ -30,7 +30,8 @@ from talos.scoring import (Bar, ScoringError, beats, beats_focused, bundle_delta
                            focus_sets, fuel_proxy_misses, improves, noise, quality_mismatches,
                            runtime_ratio, select, validation_failure, worst_track_shortfall)
 from talos.search_replace import format_misses
-from talos.state import Candidate, JobSpec, JobState, JobStore, TERMINAL, user_tacit
+from talos.state import (WIN_STOP_REASON, Candidate, JobSpec, JobState, JobStore, TERMINAL,
+                         user_tacit)
 from talos.template_start import template_root
 from talos.types import Completion, NonceResult
 
@@ -363,8 +364,8 @@ class Loop:
 
     @staticmethod
     def _write_files(directory, files: dict[str, str]) -> None:
-        """spec §5.4: `baseline/` and `best/` in the run directory hold the current sources as
-        plain files, replaced whole so they never mix two candidates' files."""
+        """spec §5.4: `baseline/`, `best/` and `confirmed/` in the run directory hold the current
+        sources as plain files, replaced whole so they never mix two candidates' files."""
         if directory.exists():
             shutil.rmtree(directory)
         directory.mkdir(parents=True)
@@ -881,15 +882,37 @@ class Loop:
             return
         if won:
             self.state.confirmed.append(cand.iteration)
-            self.state.status = "won"
-            self.state.stop_reason = "beat baseline on training and held-out nonces"
             self._mark_won(cand.iteration)
-            self._event("won", holdout=holdout_delta)
+            replaced = self._keep_confirmed(cand)
+            if self.spec.stop_on_win:
+                self.state.status = "won"
+                self.state.stop_reason = WIN_STOP_REASON
+                self._event("won", holdout=holdout_delta)
+            else:
+                self.state.status = "researching"
+                self._event("confirmed", holdout=holdout_delta,
+                            shipped=self.state.confirmed_best.iteration, replaced=replaced)
         else:
             self.state.false_positives.append(cand.iteration)
             self.state.status = "researching"
             self._event("false_positive", holdout=holdout_delta)
         self._save()
+
+    def _keep_confirmed(self, cand: Candidate) -> bool:
+        """A pass becomes the confirmed candidate, the one the package ships, if there is none
+        yet or its training delta clears the confirmed one's (higher mean, worst track within
+        track_tolerance). Not the most recent pass: improves() makes any baseline-beater the
+        best, so a later pass can be weaker. Not ranked on held-out, which would add selection
+        on the shared held-out set. Both deltas are metered: a native candidate reaches
+        _confirm only after validation replaced its delta. Returns whether this pass became it."""
+        kept = self.state.confirmed_best
+        d = cand.delta
+        if kept is not None and not clears(d["mean_rel_delta"], d["worst_rel_delta"],
+                                           Bar.of(kept.delta), self.rule):
+            return False
+        self.state.confirmed_best = cand
+        self._write_files(self.store.run_dir / "confirmed", cand.files)
+        return True
 
     def _mark_won(self, iteration: int) -> None:
         """The record for this iteration was appended by _finish_iteration just before the
@@ -1029,7 +1052,9 @@ class Loop:
                 self._check_budget()
                 self.iterate()
         except BudgetExhausted as e:
-            self.state.status, self.state.stop_reason = "exhausted", e.dimension
+            # A run that confirmed a candidate on the way to its budget has won.
+            self.state.status = "won" if self.state.confirmed_best else "exhausted"
+            self.state.stop_reason = e.dimension
         except Interrupted:
             self.state.status, self.state.stop_reason = "cancelled", "user requested stop"
         except BenchCancelled as e:

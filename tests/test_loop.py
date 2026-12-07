@@ -16,7 +16,7 @@ from talos.providers import (ProviderAuthError, ProviderError, ProviderRateLimit
                              ProviderTimeout)
 from talos.providers.fake import FakeProvider
 from talos.scoring import Bar
-from talos.state import BaselineRecord, JobSpec, JobState, JobStore
+from talos.state import WIN_STOP_REASON, BaselineRecord, JobSpec, JobState, JobStore
 from talos.types import NonceResult, NonceSet
 
 HASH = "ab" * 32
@@ -27,9 +27,11 @@ HO2 = [NonceSet("t", HASH, 1_000_000, 4), NonceSet("u", HASH, 1_000_000, 4)]
 BASE_FILES = {"mod.rs": "fn solve() { let k = 1; }\n"}
 
 
-def spec(budget=None, track=None, two_tracks=False, scoring="metered", fuel=1, **spec_kw):
+def spec(budget=None, track=None, two_tracks=False, scoring="metered", fuel=1, stop_on_win=True,
+         **spec_kw):
     """Any other JobSpec field (start, search, chains, anneal, hyperparameters) is passed
-    through as given."""
+    through as given. stop_on_win defaults to True here because the tests written before
+    run-to-budget are about the first-pass stop; tests of the default pass RUN_ON."""
     tracks = ["t", "u"] if two_tracks else ["t"]
     return JobSpec(job_id="j", challenge="knapsack", direction="go", provider="fake", model="m",
                    mode="single-shot",
@@ -37,7 +39,7 @@ def spec(budget=None, track=None, two_tracks=False, scoring="metered", fuel=1, *
                    rand_hash=HASH, tracks=tracks, training=TR2 if two_tracks else TR,
                    holdout=HO2 if two_tracks else HO, fuel=fuel, created_at=0.0,
                    monorepo_ref="r", challenge_id="c003", track=track, scoring=scoring,
-                   **spec_kw)
+                   stop_on_win=stop_on_win, **spec_kw)
 
 
 def baseline(q=100, holdout_n=4, tracks=("t",)):
@@ -93,6 +95,9 @@ def test_win_requires_training_then_holdout_beat(tmp_path):
     assert st.status == "won" and st.best.iteration == 1
     assert st.best.holdout is not None and st.confirmed == [1]
     assert fb.holdout_runs == 1
+    # mutation: ignoring stop_on_win keeps researching past the first pass
+    assert st.spend.iterations == 1 and st.stop_reason == WIN_STOP_REASON
+    assert st.confirmed_best.iteration == 1
     # mutation: stamping events with state.iteration labels iteration 1's events as iteration 0
     raw = (tmp_path / "timeline.jsonl").read_text()
     events = [json.loads(ln) for ln in raw.splitlines()]
@@ -101,6 +106,96 @@ def test_win_requires_training_then_holdout_beat(tmp_path):
     # spec §7.10: the rand_hash reaches neither the timeline nor a prompt
     assert HASH not in raw
     assert all(HASH not in system and HASH not in user for system, user in fp.calls)
+
+
+def _holdout_only_k(good, below=()):
+    """Training: 100 + k - 1, or 99 (under the baseline) for k in `below`. Held-out: beats
+    the baseline only when k is in `good`."""
+    def scores(challenge, files, ns):
+        k = int(re.search(r"let k = (\d+);", files["mod.rs"]).group(1))
+        if ns.start >= 1_000_000:
+            return [100 + (4 if k in good else 0) for _ in ns.nonces()]
+        return [99 if k in below else 100 + k - 1 for _ in ns.nonces()]
+    return scores
+
+
+RUN_ON = {"stop_on_win": False}
+TWO = Budget(usd=None, hours=None, iterations=2, compute_usd=None)
+THREE = Budget(usd=None, hours=None, iterations=3, compute_usd=None)
+
+
+def _timeline(tmp_path) -> list[dict]:
+    return [json.loads(ln) for ln in (tmp_path / "timeline.jsonl").read_text().splitlines()]
+
+
+def test_a_pass_keeps_researching_until_the_budget_runs_out(tmp_path):
+    # Iteration 3 (k=6, scored under the baseline) is no win and below the best: best stays #2.
+    # (Any baseline-beating candidate becomes best via scoring.improves and is confirmed.)
+    # mutation: leaving status "won" on a pass stops at iteration 1 (spend.iterations == 1)
+    # mutation: setting confirmed_best on a false positive makes it iteration 2
+    loop, fp, fb, store = make(tmp_path, [hyp("a"), edit(5), hyp("b"), edit(7, frm=5),
+                                          hyp("c"), edit(6, frm=7)],
+                               _holdout_only_k({5}, below={6}), budget=THREE, spec_kw=RUN_ON)
+    st = loop.run()
+    assert st.status == "won" and st.stop_reason == "iterations"
+    assert st.spend.iterations == 3
+    assert st.confirmed == [1] and st.false_positives == [2]
+    assert st.best.iteration == 2 and st.confirmed_best.iteration == 1
+    assert st.confirmed_best.holdout is not None
+    assert "let k = 5;" in (store.run_dir / "confirmed" / "mod.rs").read_text()
+    assert "let k = 7;" in (store.run_dir / "best" / "mod.rs").read_text()
+    kinds = [(e["kind"], e.get("iteration")) for e in _timeline(tmp_path)]
+    # mutation: emitting "won" for a pass that does not end the run
+    assert ("confirmed", 1) in kinds and not any(k == "won" for k, _ in kinds)
+
+
+def test_a_later_pass_replaces_the_confirmed_candidate(tmp_path):
+    # mutation: only filling confirmed_best when it is empty keeps iteration 1
+    loop, fp, fb, store = make(tmp_path, [hyp("a"), edit(5), hyp("b"), edit(7, frm=5)],
+                               budget=TWO, spec_kw=RUN_ON)
+    st = loop.run()
+    assert st.status == "won" and st.confirmed == [1, 2]
+    assert st.confirmed_best.iteration == 2
+    assert "let k = 7;" in (store.run_dir / "confirmed" / "mod.rs").read_text()
+
+
+def test_budget_out_without_a_pass_is_exhausted(tmp_path):
+    # mutation: setting "won" at budget end without checking confirmed_best
+    loop, fp, fb, store = make(tmp_path, [hyp("a"), edit(5), hyp("b"), edit(7, frm=5)],
+                               _holdout_only_k(set()), budget=TWO, spec_kw=RUN_ON)
+    st = loop.run()
+    assert st.status == "exhausted" and st.stop_reason == "iterations"
+    assert st.confirmed_best is None and st.confirmed == []
+    assert not (store.run_dir / "confirmed").exists()
+
+
+def test_a_weaker_later_pass_does_not_replace_the_confirmed_candidate(tmp_path):
+    # k=3 after k=7 beats the baseline, so scoring.improves makes it best and it confirms,
+    # but its training delta (+2%) does not clear the confirmed +6%.
+    # mutation: replacing on every pass (most recent) ships #2
+    loop, fp, fb, store = make(tmp_path, [hyp("a"), edit(7), hyp("b"), edit(3, frm=7)],
+                               budget=TWO, spec_kw=RUN_ON)
+    st = loop.run()
+    assert st.confirmed == [1, 2] and st.best.iteration == 2
+    assert st.confirmed_best.iteration == 1
+    assert "let k = 7;" in (store.run_dir / "confirmed" / "mod.rs").read_text()
+    rows = [e for e in _timeline(tmp_path) if e["kind"] == "confirmed"]
+    # mutation: reporting replaced=True for a pass that was kept out of the package
+    assert [(e["shipped"], e["replaced"]) for e in rows] == [(1, True), (1, False)]
+
+
+def test_a_pass_with_a_higher_mean_but_a_worse_track_does_not_replace(tmp_path):
+    # k=5: both tracks +4%. k=9: t +12%, u +1%, mean +6.5% but worst +1% < +4% (tolerance 0).
+    # mutation: comparing means only (issue #32) ships #2
+    def scores(challenge, files, ns):
+        k = int(re.search(r"let k = (\d+);", files["mod.rs"]).group(1))
+        if k == 9:
+            return [112 if ns.track == "t" else 101 for _ in ns.nonces()]
+        return [100 + k - 1 for _ in ns.nonces()]
+    loop, fp, fb, store = make(tmp_path, [hyp("a"), edit(5), hyp("b"), edit(9, frm=5)],
+                               scores, budget=TWO, two_tracks=True, spec_kw=RUN_ON)
+    st = loop.run()
+    assert st.confirmed == [1, 2] and st.confirmed_best.iteration == 1
 
 
 def test_any_improvement_over_the_baseline_wins(tmp_path):
