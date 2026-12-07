@@ -69,7 +69,7 @@ that has died: Talos writes no lock file, so compare `last_event_ts` with the cu
 | `scoring` | object | research scoring |
 | `scoring.requested` | string | `metered` or `native`, as `talos run --scoring` set it |
 | `scoring.actual` | string or null | what research scoring runs; null before calibration |
-| `best` | object or null | the current best candidate (the training best that research builds on); null with no candidate |
+| `best` | object or null | the current best candidate (the training best that research builds on); null with no candidate. On a `won` job it is not necessarily the code in the package: a job that runs to its budget can move on to a later, unconfirmed candidate. Read `confirmed_best` for the shipped candidate |
 | `best.iteration` | int | its iteration |
 | `best.title` | string | its hypothesis title |
 | `best.mean_rel_delta` | float or null | its mean training delta vs the baseline; null only for a state.json whose best has no recorded delta (Talos always writes one) |

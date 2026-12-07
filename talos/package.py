@@ -115,7 +115,12 @@ def evidence_draft(spec: JobSpec, state: JobState) -> str:
                 .read_text(encoding="utf-8"))
     # deviation from brief: also include outcome "won" (a winning iteration's hypothesis
     # record carries outcome "won", not "improved" — see JobState.confirmed, Task 11)
-    winners = [h for h in state.hypotheses if h.get("outcome") in ("improved", "won")]
+    # Only up to the shipped candidate (`state.best` here): a run that went on to its budget
+    # can have later improvements that are not in the shipped code. In a greedy one-chain job
+    # every improvement became the parent of the next, so these are the steps to it.
+    shipped_at = state.best.iteration if state.best else None
+    winners = [h for h in state.hypotheses if h.get("outcome") in ("improved", "won")
+               and (shipped_at is None or (h.get("iteration") or 0) <= shipped_at)]
     if state.nodes and in_tree(spec.start, spec.search, spec.chains):
         # In a tree, improvements on other chains or branches are not part of the best's method:
         # only the steps from the root down to the best node are. A greedy one-chain mainnet job

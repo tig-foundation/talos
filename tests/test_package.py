@@ -585,3 +585,15 @@ def test_a_later_confirmed_but_weaker_best_is_not_called_unconfirmed(tmp_path):
     readme = (build_package(spec, st, store) / "README.md").read_text()
     assert "#5" in readme and "not confirmed" not in readme
     assert "also confirmed" in readme
+
+
+def test_greedy_evidence_stops_at_the_shipped_candidate(tmp_path):
+    # Greedy one-chain mainnet is not a tree, so evidence_draft lists improved/won hypotheses.
+    # Run to budget, a later improvement (#5, failed held-out) is not in the shipped code (#3).
+    # mutation: listing every improved/won hypothesis describes #5's step in the evidence draft
+    spec, st, store = make(tmp_path)
+    st = _with_later_unconfirmed_best(st)
+    st.hypotheses.append({"iteration": 5, "against": 3, "title": "Later step",
+                          "description": "d", "strategy_tag": "hybrid", "outcome": "improved"})
+    draft = (build_package(spec, st, store) / "evidence_draft.md").read_text()
+    assert "Bump k" in draft and "Later step" not in draft

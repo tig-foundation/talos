@@ -383,7 +383,7 @@ that is not tested.
 | `--budget-iterations N` | Iteration cap. |
 | `--budget-compute-usd N` | Estimated compute spend cap in USD. |
 | `--stop-on-win` | End the job at the first candidate confirmed on held-out nonces, instead of researching until a budget cap runs out. Fixed when the job starts: refused with `--resume`. |
-| `--resume JOB_ID` | Continue a job that was interrupted, cancelled, paused or failed, or an `exhausted` job given an `--add-*` flag. Cannot change its mode, track, hyperparameters, nonces, start, search or chains. |
+| `--resume JOB_ID` | Continue a job that was interrupted, cancelled, paused or failed, or an `exhausted` job, or a `won` job that ran out of budget, given an `--add-*` flag. A `won` job stopped by `--stop-on-win` cannot be continued. Cannot change its mode, track, hyperparameters, nonces, start, search, chains or stop rule. |
 | `--add-iterations N` | Adds N to the job's iteration cap. Only with `--resume`; refused for a cap the job was started without. |
 | `--add-hours N` | Adds N to the job's wall-clock cap. Only with `--resume`; refused for a cap the job was started without. |
 | `--add-usd N` | Adds N to the job's LLM spend cap. Only with `--resume`; refused for a cap the job was started without. |
