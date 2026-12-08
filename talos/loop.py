@@ -738,9 +738,9 @@ class Loop:
                                    f"{len(results)} not run")
             self._finish_iteration(n, record, improved=False, scored=cand.delta)
             return
-        # spec §7.7: a candidate that beats the baseline on training becomes the best, whether or
-        # not the held-out set goes on to confirm it. Confirming a candidate that is not best would
-        # report "won" with different code in state.best.
+        # Only a candidate that became the best is checked on held-out, so a confirmed candidate
+        # is always state.best. One that beats the baseline without clearing the best fails on
+        # score like any other.
         wins = beats(base_tr, results, self.rule)
         improved = improves(delta, self._best_bar(), self.rule)
         if improved and self._scoring() == "native":
@@ -765,7 +765,7 @@ class Loop:
         # The record and the iteration bump are persisted BEFORE the confirmation is read out of
         # the result, so a kill between the two never loses the iteration.
         self._finish_iteration(n, record, improved=improved, scored=cand.delta)
-        if wins:
+        if improved and wins:
             self._confirm(cand, res.holdout, res.holdout_reason)
 
     def _dead_code(self, res: EvalResult) -> list[str]:

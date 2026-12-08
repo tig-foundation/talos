@@ -257,23 +257,44 @@ def test_request_stop_cancels_at_safe_point(tmp_path):
     assert st.status == "cancelled" and len(fp.calls) == 0
 
 
-def test_win_with_lower_delta_than_a_false_positive_best(tmp_path):
-    # mutation: confirming a candidate without making it the best reports won with the wrong code
-    # in state.best
-    def scores(challenge, files, ns):
-        import re
+B2 = Budget(usd=None, hours=None, iterations=2, compute_usd=None)
+# Iteration 1 moves k=1 to k=5 (+4%, the best). Iteration 2 moves k=5 to k=3: +2%, which
+# beats the baseline and is under the best.
+UNDER_BEST = [hyp("a"), edit(5), hyp("b"), edit(3, frm=5)]
+
+
+def k3_holds_up(challenge, files, ns):
+    """quality_from_files on training; on held-out only k=3 beats the baseline's 100."""
+    k = int(re.search(r"let k = (\d+);", files["mod.rs"]).group(1))
+    if ns.start >= 1_000_000:
+        return [100 + (2 if k == 3 else 0) for _ in ns.nonces()]
+    return [100 + k - 1 for _ in ns.nonces()]
+
+
+def test_a_win_under_a_false_positive_best_is_not_checked_on_held_out(tmp_path):
+    # k=5 fails held-out and stays the best. k=3 would pass held-out, but it is under the best.
+    loop, fp, fb, store = make(tmp_path, UNDER_BEST, k3_holds_up, B2)
+    st = loop.run()
+    # mutation: restoring the beats() disjunct in improves() makes k=3 the best and the job won
+    # mutation: confirming on `wins` alone reports won with k=5 still in state.best
+    assert st.status == "exhausted" and st.best.iteration == 1
+    assert "let k = 5;" in st.best.files["mod.rs"]
+    assert st.hypotheses[1]["outcome"] == "failed:score"
+    assert st.confirmed == [] and st.false_positives == [1]
+
+
+def test_a_candidate_that_ties_the_best_does_not_replace_it(tmp_path):
+    def capped(challenge, files, ns):
         k = int(re.search(r"let k = (\d+);", files["mod.rs"]).group(1))
         if ns.start >= 1_000_000:
-            return [100 + (2 if k == 3 else 0) for _ in ns.nonces()]  # only k=3 holds up
-        return [100 + k - 1 for _ in ns.nonces()]
-
-    # k=5 wins training (+4%) but not held-out; k=3 wins less on training (+2%) yet confirms
-    loop, fp, fb, store = make(tmp_path, [hyp("a"), edit(5), hyp("b"), edit(3, frm=5)], scores)
+            return [100 for _ in ns.nonces()]
+        return [100 + min(k, 5) - 1 for _ in ns.nonces()]  # k=6 scores what k=5 does
+    loop, fp, fb, store = make(tmp_path, [hyp("a"), edit(5), hyp("b"), edit(6, frm=5)], capped,
+                               B2)
     st = loop.run()
-    assert st.status == "won" and st.best.iteration == 2
-    assert "let k = 3;" in st.best.files["mod.rs"]
-    assert st.hypotheses[1]["outcome"] == "won"
-    assert st.confirmed == [2] and st.false_positives == [1]
+    # mutation: `>=` on the mean in clears() makes the tie the best and checks it on held-out
+    assert [h["outcome"] for h in st.hypotheses] == ["improved", "failed:score"]
+    assert st.best.iteration == 1 and st.false_positives == [1]
 
 
 def test_distill_auth_error_stops_the_run(tmp_path):
@@ -922,6 +943,17 @@ def test_a_native_loss_is_not_validated(tmp_path):
     assert [c.mode for c in fb.calls] == ["native"]
 
 
+def test_a_native_win_under_the_best_is_not_validated(tmp_path):
+    fb = FakeBench(heldout_flat)
+    loop, fp, _, store = native(tmp_path, UNDER_BEST, bench=fb, budget=B2)
+    st = loop.run()
+    # mutation: restoring the beats() disjunct in improves() re-scores k=3 on the metered
+    # runtime, a fourth call
+    assert [c.mode for c in fb.calls] == ["native", "metered", "native"]
+    assert [v["iteration"] for v in st.validations] == [1]
+    assert st.best.iteration == 1 and st.hypotheses[1]["outcome"] == "failed:score"
+
+
 def test_a_nondeterministic_candidate_is_demoted_and_research_stays_on_the_old_code(tmp_path):
     def metered(ch, files, ns):
         q = quality_from_files(ch, files, ns)
@@ -1354,11 +1386,14 @@ def test_two_greedy_chains_take_turns_and_keep_their_own_parent(tmp_path):
               hyp("f"), edit(1, frm=4),     # 6, chain 1: the baseline's score, failed:score
               hyp("g"), edit(7, frm=6)]     # 7, chain 0: from node 3, a new best
     loop, fp, fb, store = make(tmp_path, script, scores=heldout_flat, budget=b,
-                               spec_kw={"chains": 2})
+                               spec_kw={"chains": 2}, thresholds=Thresholds(distill=99))
     st = loop.run()
     assert st.status == "exhausted"
-    assert [h["outcome"] for h in st.hypotheses] == (
-        ["improved"] * 4 + ["failed:score"] * 2 + ["improved"])
+    assert [h["outcome"] for h in st.hypotheses] == [
+        "improved", "accepted", "improved", "accepted", "failed:score", "failed:score",
+        "improved"]
+    # mutation: confirming a chain-only node gives false_positives [1, 2, 3, 4, 7]
+    assert st.best.iteration == 7 and st.false_positives == [1, 3, 7]
     assert [n.chain for n in st.nodes] == [0, 1, 0, 1, 0, 1, 0]
     assert [n.parent for n in st.nodes] == [0, 0, 1, 2, 3, 4, 3]
     assert [n.id for n in st.nodes] == [1, 2, 3, 4, 5, 6, 7]
@@ -1570,6 +1605,22 @@ def test_anneal_rejects_when_the_draw_is_over_p(tmp_path, monkeypatch):
     assert not st.nodes[1].accepted and st.nodes[1].outcome == "failed:score"
     assert st.nodes[1].probability is not None
     assert st.chains[0].current == 1
+
+
+def test_anneal_treats_a_win_under_the_best_like_any_worse_candidate(tmp_path, monkeypatch):
+    # k=3 is +2%: it beats the baseline and is 0.03 below its parent, the best at +5%
+    monkeypatch.setattr("talos.loop.draw", lambda job_id, chain, iteration: 0.0)
+    loop, fp, fb, store = annealing(tmp_path, [hyp("up"), edit(6), hyp("back"), edit(3, frm=6)],
+                                    stop_after=2)
+    st = loop.run()
+    node = st.nodes[1]
+    # mutation: restoring the beats() disjunct in improves() makes node 2 the job best, with
+    # no accept decision recorded
+    assert node.outcome == "accepted" and st.chains[0].current == 2
+    assert node.probability == pytest.approx(math.exp(-0.03 / 0.04775))
+    assert st.best.iteration == 1
+    # mutation: confirming on `wins` alone checks the accepted node: false_positives [1, 2]
+    assert st.false_positives == [1] and st.confirmed == []
 
 
 def test_accepted_worse_candidate_is_never_confirmed(tmp_path, monkeypatch):

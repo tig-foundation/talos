@@ -26,9 +26,10 @@ and follow it."
 
 `talos run` measures the current top-adoption mainnet algorithm once as the baseline. Then,
 until the budget runs out, it asks the LLM for an edit, compiles it on the compute backend,
-and scores it on training nonces. A candidate that beats the baseline on training is scored
-again on held-out nonces, and wins only if it still beats the baseline there. Baseline and
-candidates run on the same nonces, fuel and hardware class. The LLM never sees the
+and scores it on training nonces. A candidate that becomes the new best and beats the baseline
+on training is scored again on held-out nonces, and wins only if it still beats the baseline
+there. Baseline and candidates run on the same nonces, fuel and hardware class. The LLM never
+sees the
 `rand_hash` that seeds the nonces. [docs/architecture.md](https://github.com/FibonAdithya/talos/blob/main/docs/architecture.md) has the full
 flowchart and the guards; [docs/compute-backends.md](https://github.com/FibonAdithya/talos/blob/main/docs/compute-backends.md) covers the
 three backends.

@@ -341,10 +341,11 @@ def test_a_stepping_stone_must_also_beat_the_current_best():
     # mutation: comparing against 0.0 instead of the current best keeps replacing the best
     # with worse stepping stones
     assert validation_failure(True, step, step, VBASE, Bar(0.003, 0.003), VRULE)[0] == "not_improved"
-    # the loop's rule is mean-over-best OR beats: +2% beats the baseline and passes even
-    # under a +3% best (tests/test_loop.py::test_win_with_lower_delta_than_a_false_positive_best)
+    # beating the baseline is not enough: +2% under a +3% best is not an improvement
     big = vrows([102, 102, 102, 102])
-    assert validation_failure(True, big, big, VBASE, Bar(0.03, 0.03), VRULE)[0] is None
+    # mutation: restoring the beats() disjunct in improves() validates it
+    assert validation_failure(True, big, big, VBASE, Bar(0.03, 0.03), VRULE)[0] == "not_improved"
+    assert validation_failure(True, big, big, VBASE, Bar(0.01, 0.01), VRULE)[0] is None
 
 
 def test_quality_mismatches_lists_each_differing_nonce():
@@ -405,12 +406,20 @@ def test_track_tolerance_lets_the_worst_track_drop_that_far_below_the_best():
     assert not improves(d, Bar(0.0, -0.2), tolerant)
 
 
-def test_a_win_is_an_improvement_even_under_a_higher_best():
-    # tests/test_loop.py::test_win_with_lower_delta_than_a_false_positive_best relies on this:
-    # a candidate that beats the baseline becomes best so that confirming it confirms best
+def test_a_win_under_a_higher_best_is_not_an_improvement():
+    # +1% on every track beats the baseline, under a best at +5%
     win = bundle_delta(IBASE, irows(10100, 10100, 10100, 10100, 10100))
-    # mutation: dropping the beats() disjunct rejects it, so a confirmed win is not the best
-    assert improves(win, Bar(0.05, 0.05), BeatRule())
+    assert win.mean_rel_delta == 0.01 and win.worst_rel_delta == 0.01
+    # mutation: restoring the beats() disjunct in improves() lets any candidate that beats the
+    # baseline replace a better best, so the parent and the bar drop
+    assert not improves(win, Bar(0.05, 0.05), BeatRule())
+    assert improves(win, Bar(0.005, 0.005), BeatRule())  # control: it clears a lower best
+
+
+def test_a_candidate_that_ties_the_best_is_not_an_improvement():
+    win = bundle_delta(IBASE, irows(10100, 10100, 10100, 10100, 10100))
+    # mutation: `>=` on the mean in clears() replaces the best with an equal-scoring candidate
+    assert not improves(win, Bar(0.01, 0.01), BeatRule())
 
 
 def test_no_improvement_over_the_error_ceiling():

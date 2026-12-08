@@ -379,7 +379,7 @@ L40S, or when none is free the next of A100-80GB and H100). On C3 a CPU challeng
 runs on `cpu-d3-4vcpu-16gb`, or `cpu-e2-4vcpu-16gb` when that is out of stock; see
 [docs/compute-backends.md](compute-backends.md#hardware-fallback).
 
-**`--track`.** Training scores that track only. When a candidate wins on training, the
+**`--track`.** Training scores that track only. When a new best wins on training, the
 confirmation scores that track's held-out nonces plus every other track's training nonces,
 and no other track may get worse. The LLM still sees and may edit every file.
 
