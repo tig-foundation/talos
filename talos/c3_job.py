@@ -1,7 +1,8 @@
 """Runs inside the C3 container: build the candidate, score training nonces, decide on the
-held-out set with the shipped baseline, score it on a win. Writes results.json after every
-nonce so a job cut off at its time limit still reports what it scored. Log lines carry
-timings and nonce numbers only, never the rand hash or a command line."""
+held-out set with the shipped baseline and the best's bar, score it for a win that clears the
+best. Writes results.json after every nonce so a job cut off at its time limit still reports
+what it scored. Log lines carry timings and nonce numbers only, never the rand hash or a
+command line."""
 from __future__ import annotations
 
 import json

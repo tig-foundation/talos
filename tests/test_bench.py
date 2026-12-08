@@ -54,6 +54,9 @@ def test_holdout_decision_skips_a_win_that_does_not_clear_the_bar():
     assert holdout_decision(base(100), tr, BeatRule(), Bar(0.05, 0.05)) == (True, "won")
     # a tie with the bar does not clear it
     assert holdout_decision(base(100), tr, BeatRule(), Bar(0.1, 0.1)) == (False, "not_best")
+    # mutation: comparing the mean alone scores held-out for a candidate whose worst track is
+    # under the best's, which the loop does not make the best
+    assert holdout_decision(base(100), tr, BeatRule(), Bar(0.05, 0.3)) == (False, "not_best")
     # mutation: letting the bar replace the win check scores held-out for a candidate that
     # clears a low bar without beating the baseline
     assert holdout_decision(base(100), base(100), BeatRule(), Bar(-1.0, -1.0)) == (

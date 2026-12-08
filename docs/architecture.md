@@ -240,9 +240,9 @@ challenge's ceiling (`error_ceiling`); and the loop's own rule for becoming the 
 `beats` alone, so a stepping stone that improves on the best without yet beating the baseline
 is kept, and not the mean alone, so a metered regression on one track is demoted. Beating the
 baseline is not enough either: a metered result that beats the baseline without clearing the
-best is demoted as `not_improved`. A pass makes
-the candidate the best with its metered results, and held-out confirmation (`talos/loop.py::Loop._confirm`) runs on the metered path only. A
-failure leaves the previous best in place, appends a `demoted` entry to `state.json`'s
+best is demoted as `not_improved`. A pass makes the candidate the best with its metered
+results, and held-out confirmation (`talos/loop.py::Loop._confirm`) runs on the metered path
+only. A failure leaves the previous best in place, appends a `demoted` entry to `state.json`'s
 `validations`, and counts in the calibration record. In native mode the recall record
 carries no native-versus-metered runtime ratio; a validated best gets the metered one.
 

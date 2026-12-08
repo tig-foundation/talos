@@ -1971,6 +1971,20 @@ def test_template_best_below_mainnet_is_kept_and_shown(tmp_path):
     assert "Best so far (node #1): -45.000%" in user
     # a best below mainnet is never confirmed
     assert fb.holdout_runs == 0 and st.confirmed == [] and st.status == "exhausted"
+    # mutation: confirming every new best, whether or not it beats the baseline, records this
+    # one as a false positive although it was never scored on held-out
+    assert st.false_positives == []
+
+
+def test_a_template_start_sends_no_bar_before_its_first_best(tmp_path):
+    loop, fp, fb, store = make_template(
+        tmp_path, [hyp("a"), whole(11), hyp("b"), edit(5, frm=11)], iterations=2)
+    loop.run()
+    # mutation: sending the root bar on a template start puts minus infinity in the job
+    # payload, which is not JSON
+    assert fb.calls[0].bar is None
+    # the first best scores 110 against the baseline's 200, so the bar it sets is finite
+    assert fb.calls[1].bar == Bar(-0.45, -0.45)
 
 
 def test_template_new_family_gets_whole_file_and_same_family_gets_diffs(tmp_path):
