@@ -191,10 +191,15 @@ class Loop:
                           timeouts=self._timeouts(baseline_training),
                           hyperparameters=self._candidate_hyperparameters(),
                           # a validation's rows decide a demotion reason nonce by nonce
-                          stop_at_error_ceiling=not validation)
+                          stop_at_error_ceiling=not validation,
+                          # With no best, any candidate that beats the baseline becomes the
+                          # best, so there is no bar to send. _best_bar() would send minus
+                          # infinity on a template start, which JSON cannot carry.
+                          bar=Bar.of(self.state.best.delta) if self.state.best else None)
         if scoring == "native":
             # Held-out is decided on the metered validation run, never on native results.
             req.holdout, req.baseline_training = [], None
+            req.bar = None
             req.mode, req.fuel_budgets_us = "native", self.state.fuel_budgets_us
         return req
 
@@ -738,9 +743,9 @@ class Loop:
                                    f"{len(results)} not run")
             self._finish_iteration(n, record, improved=False, scored=cand.delta)
             return
-        # spec §7.7: a candidate that beats the baseline on training becomes the best, whether or
-        # not the held-out set goes on to confirm it. Confirming a candidate that is not best would
-        # report "won" with different code in state.best.
+        # Only a candidate that became the best is checked on held-out, so a confirmed candidate
+        # is always state.best. One that beats the baseline without clearing the best fails on
+        # score like any other.
         wins = beats(base_tr, results, self.rule)
         improved = improves(delta, self._best_bar(), self.rule)
         if improved and self._scoring() == "native":
@@ -765,7 +770,7 @@ class Loop:
         # The record and the iteration bump are persisted BEFORE the confirmation is read out of
         # the result, so a kill between the two never loses the iteration.
         self._finish_iteration(n, record, improved=improved, scored=cand.delta)
-        if wins:
+        if improved and wins:
             self._confirm(cand, res.holdout, res.holdout_reason)
 
     def _dead_code(self, res: EvalResult) -> list[str]:
@@ -842,7 +847,8 @@ class Loop:
 
     def _confirm(self, cand: Candidate, ho, reason: str) -> None:
         """The held-out results come back from the same evaluate call that scored training: the
-        bench (or the C3 job) applies the beat rule itself and scores held-out only on a win."""
+        bench (or the C3 job) applies the beat rule itself and scores held-out only for a win
+        that clears the best."""
         self.state.status = "confirming"
         self._save()
         self._event("confirming")

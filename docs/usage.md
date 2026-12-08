@@ -379,16 +379,17 @@ L40S, or when none is free the next of A100-80GB and H100). On C3 a CPU challeng
 runs on `cpu-d3-4vcpu-16gb`, or `cpu-e2-4vcpu-16gb` when that is out of stock; see
 [docs/compute-backends.md](compute-backends.md#hardware-fallback).
 
-**`--track`.** Training scores that track only. When a candidate wins on training, the
+**`--track`.** Training scores that track only. When a new best wins on training, the
 confirmation scores that track's held-out nonces plus every other track's training nonces,
 and no other track may get worse. The LLM still sees and may edit every file.
 
 **`--nonces`.** Every nonce is scored for the baseline on both sets and for every candidate on
-training, then again on held-out when it wins on training, so the count sets the cost of
-every evaluation. On C3 and local, a candidate's training stops early once its errors put it
-over the error ceiling, so a failing candidate costs less. On hypergraph an L40 spends about 10 minutes per nonce-per-track on the
-baseline's two sets at the current fuel (measured 2026-09-25); 32 made that baseline 11 hours
-against the 6-hour C3 job limit. A resume keeps the sets the job was drawn with.
+training, then again on held-out when it becomes the best and beats the baseline on training,
+so the count sets the cost of every evaluation. On C3 and local, a candidate's training stops
+early once its errors put it over the error ceiling, so a failing candidate costs less. On
+hypergraph an L40 spends about 10 minutes per nonce-per-track on the baseline's two sets at
+the current fuel (measured 2026-09-25); 32 made that baseline 11 hours against the 6-hour C3
+job limit. A resume keeps the sets the job was drawn with.
 
 **`--hyperparameters`.** With `mainnet`, the values are the per-track hyperparameters of the
 baseline algorithm's best-quality mainnet benchmark at the job's fuel. A track with no such

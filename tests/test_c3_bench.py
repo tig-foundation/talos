@@ -178,6 +178,16 @@ def test_timed_out_during_holdout_marks_holdout_reason_timeout(tmp_path):
     assert r2.holdout is None and r2.holdout_reason == "timeout"
 
 
+def test_a_not_best_result_reads_back_with_no_holdout(tmp_path):
+    doc = results_doc(n=2, holdout=False)
+    doc["holdout_reason"] = "not_best"
+    b, _ = bench(tmp_path, FakeC3(["RUNNING", "COMPLETED"], doc))
+    r = b.evaluate(req(n=2))
+    # mutation: leaving "not_best" out of HOLDOUT_REASONS makes EvalResult reject the job's
+    # result, and the client reports the job as unreadable
+    assert r.holdout is None and r.holdout_reason == "not_best"
+
+
 def test_failed_job_without_results_is_resubmitted_once_then_unavailable(tmp_path):
     c3 = FakeC3(["RUNNING", "FAILED"], results=None)
     b, _ = bench(tmp_path, c3)

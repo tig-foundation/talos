@@ -9,6 +9,7 @@ from talos.bench import EvalRequest
 from talos.c3_jobdir import LocalSettings
 from talos.challenges import (CHALLENGES, DEV_IMAGE_TAG, BeatRule, MONOREPO_REF, c3_hardware_class,
                               c3_image, c3_profile, c3_workers, dev_image)
+from talos.scoring import Bar
 from talos.types import NonceResult, NonceSet
 
 HASH = "ab" * 32
@@ -190,6 +191,22 @@ def test_the_stop_flag_is_in_the_payload_only_when_set_and_never_in_the_hash():
     # mutation: hashing it makes a resume after the upgrade miss the job the old version
     # submitted for the same files and nonces, and submit a second, still-billing one
     assert c3_jobdir.request_hash(stop) == c3_jobdir.request_hash(req())
+
+
+def test_the_bar_is_in_the_payload_only_when_set_and_never_in_the_hash():
+    # Absent by default, so a request without it is byte-for-byte what it was
+    assert "bar" not in c3_jobdir.payload(req())
+    r = req()
+    r.bar = Bar(0.04, 0.01)
+    # mutation: dropping it from the payload, and the job scores held-out on every win
+    assert c3_jobdir.payload(r)["bar"] == {"mean": 0.04, "worst": 0.01}
+    # mutation: hashing it makes a resume after the upgrade miss the job the old version
+    # submitted for the same files and nonces, and submit a second, still-billing one
+    assert c3_jobdir.request_hash(r) == c3_jobdir.request_hash(req())
+    zero = req()
+    zero.bar = Bar(0.0, 0.0)
+    # mutation: a truthiness test on the bar's values drops a best that ties the baseline
+    assert c3_jobdir.payload(zero)["bar"] == {"mean": 0.0, "worst": 0.0}
 
 
 def test_request_hash_changes_with_the_hyperparameters():

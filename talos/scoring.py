@@ -156,13 +156,15 @@ def clears(mean_delta: float, worst_delta: float, bar: Bar, rule: BeatRule) -> b
 
 
 def improves(d: BundleDelta, bar: Bar, rule: BeatRule) -> bool:
-    """Whether a scored candidate replaces the best, the code later iterations edit. It does if
-    it beats the baseline, so a confirmed win is always the best, or if it clears the best
-    under the error ceiling. beats() alone is not required: that would rule out every stepping
-    stone (user decision 2026-09-29). The mean alone is not enough either: a higher mean
-    bought by regressing a track would become the base of every later iteration (issue #32)."""
-    return _wins(d, rule) or (d.error_rate <= rule.error_ceiling
-                              and clears(d.mean_rel_delta, d.worst_rel_delta, bar, rule))
+    """Whether a scored candidate replaces the best. The best is the code later iterations
+    edit, and its score is the bar they must clear, so a candidate replaces it only by clearing
+    it under the error ceiling. Beating the baseline is not required: that would rule out
+    every stepping stone (user decision 2026-09-29). It is not enough either: a candidate that
+    beats the baseline by less than the best does would lower both the parent and the bar.
+    Nor is the mean alone: a higher mean bought by regressing a track would become the base
+    of every later iteration (issue #32)."""
+    return (d.error_rate <= rule.error_ceiling
+            and clears(d.mean_rel_delta, d.worst_rel_delta, bar, rule))
 
 
 def worst_track_shortfall(d: BundleDelta, bar: Bar, rule: BeatRule) -> str | None:
@@ -180,15 +182,23 @@ def worst_track_shortfall(d: BundleDelta, bar: Bar, rule: BeatRule) -> str | Non
 
 
 def holdout_decision(baseline_training: list[NonceResult] | None, training: list[NonceResult],
-                     rule: BeatRule) -> tuple[bool, str]:
+                     rule: BeatRule, bar: Bar | None = None) -> tuple[bool, str]:
     """Whether to score the held-out set, and the reason recorded with the result. Lives here,
-    not in the bench, because the C3 job applies it inside the container with the same code."""
+    not in the bench, because the C3 job applies it inside the container with the same code.
+    `bar` is the best's, sent by the loop so the job applies the loop's rule: a candidate that
+    beats the baseline without clearing the best does not become the best, so the loop would
+    not read its held-out rows and the job does not score them ("not_best")."""
     if baseline_training is None:
         return True, "forced"
     try:
-        return (True, "won") if beats(baseline_training, training, rule) else (False, "not_won")
+        d = bundle_delta(baseline_training, training)
     except ScoringError:
         return False, "not_won"
+    if not _wins(d, rule):
+        return False, "not_won"
+    if bar is not None and not improves(d, bar, rule):
+        return False, "not_best"
+    return True, "won"
 
 
 def select(results: list[NonceResult], sets: list[NonceSet]) -> list[NonceResult]:
@@ -270,7 +280,7 @@ def validation_failure(compiled: bool, metered: list[NonceResult], native: list[
     why not. It must build metered, run out of fuel on no nonce whose native run had budget
     left, give the native quality on every nonce both paths solved within their limits, stay
     under the error ceiling, and still count as improved by the loop's own rule
-    (improves(): it clears the current best, or beats the baseline)."""
+    (improves(): it clears the current best)."""
     if not compiled:
         return "native_metered_build_mismatch", None
     if fuel_proxy_misses(metered, native):

@@ -127,8 +127,8 @@ every job, if you lost the id.
 |---|---|
 | `queued`, `measuring_baseline` | starting; the baseline is measured once per job |
 | `researching` | the loop is running iterations |
-| `confirming` | a candidate beat the baseline on training; it is being scored on held-out nonces |
-| `won` | a candidate beat the baseline on training and held-out nonces; the job has stopped |
+| `confirming` | a new best candidate beat the baseline on training; it is being scored on held-out nonces |
+| `won` | the best candidate beat the baseline on training and held-out nonces; the job has stopped |
 | `exhausted` | a budget ran out first; the job has stopped |
 | `cancelled` | stopped by the user (one SIGINT); resumable |
 | `paused` | the compute backend was unreachable; resumable |

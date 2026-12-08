@@ -26,7 +26,8 @@ flowchart TD
     fix["LLM fix round<br/>up to 3"]
     score["Score training nonces<br/>per-nonce timeout: 3x the baseline's slowest nonce,<br/>between 60 s and 600 s"]
     errors{"Error rate under<br/>the challenge's ceiling?"}
-    beats{"Beats the baseline<br/>on training?"}
+    clears{"Clears the best?<br/>mean up, worst track held"}
+    beats{"The new best beats<br/>the baseline on training?"}
     confirm["Score held-out nonces<br/>with --track: also the other tracks' training nonces"]
     confirmed{"Still beats the baseline?<br/>with --track: no other track worse"}
     failed["Record the outcome in the hypothesis log<br/>after 3 iterations in a row without improvement,<br/>the LLM distills a lesson into tacit.md"]
@@ -43,8 +44,10 @@ flowchart TD
     fix -. "fix rounds used up" .-> failed
     builds -- yes --> score --> errors
     errors -- no --> failed
-    errors -- yes --> beats
-    beats -- "no (kept as best if it improves on the best: mean up, worst track held)" --> failed
+    errors -- yes --> clears
+    clears -- no --> failed
+    clears -- "yes (it becomes the best)" --> beats
+    beats -- no --> failed
     beats -- yes --> confirm --> confirmed
     confirmed -- no --> failed
     confirmed -- yes --> won
@@ -81,14 +84,23 @@ or not. In them an errored nonce scores as the lowest quality observed on its tr
 0, or as 0 when every scored nonce on the track has the same quality, so a timeout on a track
 the baseline solves throughout never counts as a solve.
 
-"Becomes the best" (`talos/scoring.py::improves`) is a separate, looser rule, because the best is
-the code every later iteration edits. A candidate becomes the best when it beats the baseline, or
-when its mean delta is above the current best's and its worst track is no lower than the best's
-worst track less `BeatRule.track_tolerance`, under the error ceiling. With no best yet, the bar is
-the baseline itself (0 for both) on a mainnet start, and nothing on a template start. A stepping
-stone that improves on the best without beating the baseline is kept; a higher mean bought by
-regressing one track is not (issue #32). Such a candidate is recorded as `failed:score`, with an
-`error` naming the track, which the next prompt's recall block shows.
+"Becomes the best" (`talos/scoring.py::improves`) is decided against the current best, not
+against the baseline, because the best is the code every later iteration edits and its score is
+the bar they must clear. A candidate becomes the best only when it clears the best under the
+error ceiling: its mean delta is above the best's and its worst track is no lower than the best's
+worst track less `BeatRule.track_tolerance`. A candidate that scores the same as the best does not
+replace it. With no best yet, the bar is the baseline itself (0 for both) on a mainnet start, and
+nothing on a template start. Beating the baseline is not required, so a stepping stone that
+improves on the best without beating the baseline is kept. It is not enough either: a candidate
+that beats the baseline with a lower score than the best is recorded as `failed:score`, so the
+best's mean never decreases. A higher mean bought by regressing one track does not become the best
+(issue #32). Such a candidate is recorded as `failed:score`, with an `error` naming the track,
+which the next prompt's recall block shows. Only a candidate that became the best and beats the
+baseline is checked on held-out (`talos/loop.py::Loop._score_candidate`), so the confirmed
+candidate is always the best. The scoring job applies the same rule before it scores held-out
+(`talos/scoring.py::holdout_decision`). The request carries the best's bar
+(`talos/bench.py::EvalRequest`), so a candidate that beats the baseline without clearing it
+comes back with the held-out reason `not_best` and no held-out rows.
 
 ## From-scratch start and annealing search
 
@@ -129,14 +141,15 @@ least its parent's, and when it is lower by `drop`, with probability `exp(-drop 
 did. Under greedy with several chains or a template start, a candidate that improves on its
 own chain's best, by the same rule measured against that node's score and worst track
 (`talos/loop.py::Loop._chain_bar`), is accepted into the chain without being a job-wide
-improvement. Under either search a node becomes its chain's best only by that rule, so a reheat
-never returns to a node accepted with a regressed track.
+improvement. A candidate accepted into its chain without becoming the job's best is not checked
+on held-out, even when it beats the baseline. Under either search a node becomes its chain's
+best only by that rule, so a reheat never returns to a node accepted with a regressed track.
 
 In a `--scoring native` job the comparisons between nodes use the score a candidate was produced
 with, which is the native score. A candidate that improves on the job's best is still validated
-on the metered runtime, and one that fails there is never a chain state. An accepted-worse
-candidate is never validated, confirmed or packaged as the result, so "won" means what it meant
-before.
+on the metered runtime, and one that fails there is never a chain state. A candidate accepted
+into a chain without becoming the job's best is never validated, confirmed or packaged as the
+result, so "won" means what it meant before.
 
 ### Temperature and reheating
 
@@ -225,9 +238,11 @@ mismatch); the metered result is scoreable (`unscoreable`); its error rate is un
 challenge's ceiling (`error_ceiling`); and the loop's own rule for becoming the best,
 `talos/scoring.py::improves`, holds against the current best (`not_improved`). That rule is not
 `beats` alone, so a stepping stone that improves on the best without yet beating the baseline
-is kept, and not the mean alone, so a metered regression on one track is demoted. A pass makes
-the candidate the best with its metered results, and held-out confirmation (`talos/loop.py::Loop._confirm`) runs on the metered path only. A
-failure leaves the previous best in place, appends a `demoted` entry to `state.json`'s
+is kept, and not the mean alone, so a metered regression on one track is demoted. Beating the
+baseline is not enough either: a metered result that beats the baseline without clearing the
+best is demoted as `not_improved`. A pass makes the candidate the best with its metered
+results, and held-out confirmation (`talos/loop.py::Loop._confirm`) runs on the metered path
+only. A failure leaves the previous best in place, appends a `demoted` entry to `state.json`'s
 `validations`, and counts in the calibration record. In native mode the recall record
 carries no native-versus-metered runtime ratio; a validated best gets the metered one.
 

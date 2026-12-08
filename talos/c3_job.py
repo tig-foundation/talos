@@ -1,7 +1,8 @@
 """Runs inside the C3 container: build the candidate, score training nonces, decide on the
-held-out set with the shipped baseline, score it on a win. Writes results.json after every
-nonce so a job cut off at its time limit still reports what it scored. Log lines carry
-timings and nonce numbers only, never the rand hash or a command line."""
+held-out set with the shipped baseline and the best's bar, score it for a win that clears the
+best. Writes results.json after every nonce so a job cut off at its time limit still reports
+what it scored. Log lines carry timings and nonce numbers only, never the rand hash or a
+command line."""
 from __future__ import annotations
 
 import json
@@ -14,7 +15,7 @@ from pathlib import Path
 from talos import inside
 from talos.challenges import BeatRule
 from talos.diagnostics import dead_new_functions, relevant
-from talos.scoring import holdout_decision
+from talos.scoring import Bar, holdout_decision
 from talos.types import NonceResult
 
 
@@ -154,7 +155,9 @@ def main(workdir: Path | None = None, artifacts_dir: Path | None = None, run=sub
     tr = [NonceResult.from_dict(r) for r in out["training"]]
     base = ([NonceResult.from_dict(r) for r in payload["baseline_training"]]
             if payload["baseline_training"] is not None else None)
-    go, reason = holdout_decision(base, tr, BeatRule(**payload["rule"]))
+    # Absent from a request with no best, and from one an older client wrote.
+    bar = Bar(**payload["bar"]) if payload.get("bar") is not None else None
+    go, reason = holdout_decision(base, tr, BeatRule(**payload["rule"]), bar)
     out["holdout_reason"] = reason
     log(f"[{int(clock() - t0)}s] training done: holdout={go} ({reason})")
     if go:
