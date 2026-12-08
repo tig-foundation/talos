@@ -17,9 +17,15 @@ compares the `mean_rel_delta` of each iteration that became the best with the on
 
 - 126 of the 200 iterations became the best. 77 of them had a training mean at or below the
   best they replaced: 39 lower and 38 equal.
-- The largest drop was from #104 at +0.560% to #105 at +0.317%. The final best, #200, is at
+- The largest drop was from #13 at +0.404% to #16 at +0.150%. The second largest was from the
+  run's highest best, #104 at +0.560%, to #105 at +0.317%. The final best, #200, is at
   +0.332%.
 - 11 of the 126 had a mean above every earlier best's.
+
+Correction, 2026-12-08: the second bullet first named #104 to #105 as the largest drop. We
+recounted with the same walk before opening the pull request and found the drop from #13 to
+#16 larger (0.254 against 0.243 percentage points). The other figures in this section came
+out the same.
 
 The rule was written this way on purpose (design spec 2026-09-11 §7.7,
 `tests/test_loop.py::test_win_with_lower_delta_than_a_false_positive_best`). The package ships
