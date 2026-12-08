@@ -15,6 +15,7 @@ from talos.prompts import SEARCH_REPLACE_FORMAT, WHOLE_FILE_FORMAT
 from talos.providers import (ProviderAuthError, ProviderError, ProviderRateLimited,
                              ProviderTimeout)
 from talos.providers.fake import FakeProvider
+from talos.scoring import Bar
 from talos.state import BaselineRecord, JobSpec, JobState, JobStore
 from talos.types import NonceResult, NonceSet
 
@@ -281,6 +282,45 @@ def test_a_win_under_a_false_positive_best_is_not_checked_on_held_out(tmp_path):
     assert "let k = 5;" in st.best.files["mod.rs"]
     assert st.hypotheses[1]["outcome"] == "failed:score"
     assert st.confirmed == [] and st.false_positives == [1]
+    # mutation: a request without the bar scores held-out for k=3 as well
+    assert fb.holdout_runs == 1
+
+
+def test_the_request_carries_the_bests_bar(tmp_path):
+    loop, fp, fb, store = make(tmp_path, UNDER_BEST, k3_holds_up, B2)
+    loop.run()
+    # mutation: sending the no-best bar puts (0, 0), or minus infinity on a template start,
+    # into the payload
+    assert fb.calls[0].bar is None
+    # mutation: a request without the bar never lets the job skip held-out
+    assert fb.calls[1].bar == Bar(0.04, 0.04)
+
+
+class OldJobBench(FakeBench):
+    """A job submitted by a version without the bar: it scores held-out on any win."""
+
+    def evaluate(self, request):
+        return super().evaluate(replace(request, bar=None))
+
+
+def test_holdout_rows_for_a_candidate_under_the_best_are_dropped(tmp_path):
+    fb = OldJobBench(k3_holds_up)
+    loop, fp, _, store = make(tmp_path, UNDER_BEST, budget=B2, bench=fb)
+    st = loop.run()
+    assert fb.holdout_runs == 2  # the old job did score held-out for k=3, and it passed
+    # mutation: confirming on `wins` alone reports won with k=5 still in state.best
+    assert st.status == "exhausted" and st.confirmed == [] and st.best.iteration == 1
+    assert st.false_positives == [1]
+
+
+def test_focused_job_skips_holdout_under_the_best(tmp_path):
+    loop, fp, fb, store = make(tmp_path, UNDER_BEST, heldout_flat, B2, track="t",
+                               two_tracks=True)
+    st = loop.run()
+    assert st.best.iteration == 1 and st.false_positives == [1]
+    # mutation: a focused job's request without the bar scores held-out for k=3: the focus
+    # track's held-out nonces and the other track's guard nonces
+    assert fb.holdout_runs == 1 and fb.calls[1].bar == Bar(0.04, 0.04)
 
 
 def test_a_candidate_that_ties_the_best_does_not_replace_it(tmp_path):
@@ -952,6 +992,18 @@ def test_a_native_win_under_the_best_is_not_validated(tmp_path):
     assert [c.mode for c in fb.calls] == ["native", "metered", "native"]
     assert [v["iteration"] for v in st.validations] == [1]
     assert st.best.iteration == 1 and st.hypotheses[1]["outcome"] == "failed:score"
+
+
+def test_native_validation_carries_the_bar_and_research_does_not(tmp_path):
+    fb = FakeBench(heldout_flat)
+    loop, fp, _, store = native(tmp_path, [hyp("a"), edit(5), hyp("b"), edit(6, frm=5)],
+                                bench=fb, budget=B2)
+    st = loop.run()
+    assert [c.mode for c in fb.calls] == ["native", "metered", "native", "metered"]
+    # mutation: a native research request with a bar puts a held-out rule on a call that
+    # scores no held-out; a validation without one scores held-out under the best
+    assert [c.bar for c in fb.calls] == [None, None, None, Bar(0.04, 0.04)]
+    assert st.best.iteration == 2
 
 
 def test_a_nondeterministic_candidate_is_demoted_and_research_stays_on_the_old_code(tmp_path):

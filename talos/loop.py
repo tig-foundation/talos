@@ -191,10 +191,15 @@ class Loop:
                           timeouts=self._timeouts(baseline_training),
                           hyperparameters=self._candidate_hyperparameters(),
                           # a validation's rows decide a demotion reason nonce by nonce
-                          stop_at_error_ceiling=not validation)
+                          stop_at_error_ceiling=not validation,
+                          # With no best, any candidate that beats the baseline becomes the
+                          # best, so there is no bar to send. _best_bar() would send minus
+                          # infinity on a template start, which JSON cannot carry.
+                          bar=Bar.of(self.state.best.delta) if self.state.best else None)
         if scoring == "native":
             # Held-out is decided on the metered validation run, never on native results.
             req.holdout, req.baseline_training = [], None
+            req.bar = None
             req.mode, req.fuel_budgets_us = "native", self.state.fuel_budgets_us
         return req
 
@@ -842,7 +847,8 @@ class Loop:
 
     def _confirm(self, cand: Candidate, ho, reason: str) -> None:
         """The held-out results come back from the same evaluate call that scored training: the
-        bench (or the C3 job) applies the beat rule itself and scores held-out only on a win."""
+        bench (or the C3 job) applies the beat rule itself and scores held-out only for a win
+        that clears the best."""
         self.state.status = "confirming"
         self._save()
         self._event("confirming")

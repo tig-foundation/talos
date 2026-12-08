@@ -5,6 +5,7 @@ from talos import c3_job, inside
 from talos.bench import EvalRequest
 from talos.c3_jobdir import write_job_dir
 from talos.challenges import CHALLENGES
+from talos.scoring import Bar
 from talos.types import NonceResult, NonceSet
 
 HASH = "ab" * 32
@@ -15,7 +16,7 @@ class Result:
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
 
 
-def setup(tmp_path, n=2, baseline_q=100, baseline=True, stop=False):
+def setup(tmp_path, n=2, baseline_q=100, baseline=True, stop=False, bar=None):
     mono = tmp_path / "mono"
     (mono / "tig-algorithms" / "src" / "knapsack").mkdir(parents=True)
     (mono / "tig-algorithms" / "src" / "knapsack" / "mod.rs").write_text("// c003\n")
@@ -23,6 +24,7 @@ def setup(tmp_path, n=2, baseline_q=100, baseline=True, stop=False):
     req = EvalRequest("knapsack", {"mod.rs": "fn x(){}"}, [NonceSet("t", HASH, 0, n)],
                       [NonceSet("t", HASH, 1_000_000, n)], 7, base, CHALLENGES["knapsack"].beat)
     req.stop_at_error_ceiling = stop
+    req.bar = bar
     work = write_job_dir(tmp_path / "work", req, "1", hardware="cpu-d3-4vcpu-16gb")
     art = tmp_path / "art"
     art.mkdir()
@@ -94,6 +96,28 @@ def test_loss_skips_holdout(tmp_path):
     # mutation: unconditional held-out scoring doubles every losing job's runtime
     assert r["holdout"] is None and r["holdout_reason"] == "not_won"
     assert r["started"] == {"training": True, "holdout": False}
+
+
+def test_a_win_under_the_bar_skips_holdout(tmp_path):
+    mono, work, art = setup(tmp_path, bar=Bar(0.5, 0.5))  # 120 against 100 is +20%
+    logs = []
+    c3_job.main(workdir=work, artifacts_dir=art, run=fake_run(quality=120), monorepo=mono,
+                log=logs.append)
+    r = json.loads((art / "results.json").read_text())
+    # mutation: the job not reading the bar from the payload scores held-out for nothing
+    assert r["holdout"] is None and r["holdout_reason"] == "not_best"
+    assert r["started"] == {"training": True, "holdout": False}
+    assert any("not_best" in line for line in logs)
+
+
+def test_a_win_over_the_bar_scores_holdout(tmp_path):
+    mono, work, art = setup(tmp_path, bar=Bar(0.1, 0.1))
+    c3_job.main(workdir=work, artifacts_dir=art, run=fake_run(quality=120), monorepo=mono,
+                log=lambda *a: None)
+    r = json.loads((art / "results.json").read_text())
+    # mutation: skipping held-out whenever the payload has a bar leaves a new best unconfirmed
+    assert r["holdout_reason"] == "won"
+    assert [x["nonce"] for x in r["holdout"]] == [1_000_000, 1_000_001]
 
 
 def test_no_baseline_forces_holdout(tmp_path):

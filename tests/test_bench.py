@@ -6,7 +6,7 @@ import pytest
 from talos.bench import (BenchUnavailable, EvalRequest, FakeBench, ModalBench, PendingJobStore,
                          _redact)
 from talos.challenges import BeatRule
-from talos.scoring import holdout_decision
+from talos.scoring import Bar, holdout_decision
 from talos.types import NonceResult, NonceSet
 
 TR = [NonceSet("t", "ab" * 32, 0, 3)]
@@ -45,6 +45,32 @@ def test_holdout_decision_forced_won_not_won():
     # mutation: letting ScoringError escape here crashes the C3 job instead of skipping held-out
     short = [NonceResult("t", 0, True, 100, 1)]
     assert holdout_decision(short, tr, BeatRule()) == (False, "not_won")
+
+
+def test_holdout_decision_skips_a_win_that_does_not_clear_the_bar():
+    tr = base(110)  # +10% on a baseline of 100
+    # mutation: ignoring the bar scores held-out for a candidate the loop will not confirm
+    assert holdout_decision(base(100), tr, BeatRule(), Bar(0.2, 0.2)) == (False, "not_best")
+    assert holdout_decision(base(100), tr, BeatRule(), Bar(0.05, 0.05)) == (True, "won")
+    # a tie with the bar does not clear it
+    assert holdout_decision(base(100), tr, BeatRule(), Bar(0.1, 0.1)) == (False, "not_best")
+    # mutation: letting the bar replace the win check scores held-out for a candidate that
+    # clears a low bar without beating the baseline
+    assert holdout_decision(base(100), base(100), BeatRule(), Bar(-1.0, -1.0)) == (
+        False, "not_won")
+    # the baseline measurement has no baseline to beat and is never skipped
+    assert holdout_decision(None, tr, BeatRule(), Bar(0.2, 0.2)) == (True, "forced")
+
+
+def test_fake_bench_skips_holdout_for_a_win_under_the_bar():
+    fb = FakeBench(lambda ch, files, ns: [110 for _ in ns.nonces()])
+    r = req(baseline=base(100))
+    r.bar = Bar(0.2, 0.2)
+    res = fb.evaluate(r)
+    # mutation: FakeBench.evaluate not passing request.bar hides the skip from every loop test
+    assert res.holdout is None and res.holdout_reason == "not_best" and fb.holdout_runs == 0
+    r.bar = Bar(0.05, 0.05)
+    assert fb.evaluate(r).holdout_reason == "won" and fb.holdout_runs == 1
 
 
 def test_fake_bench_scores_training_and_tracks_cost():
@@ -322,6 +348,32 @@ def test_modal_evaluate_skips_holdout_on_a_loss_and_charges_each_call(monkeypatc
     assert b.cost_mark() > 0
     r2 = b.evaluate(req(baseline=base(50)))
     assert starmaps == [3, 3, 3] and r2.holdout_reason == "won" and len(r2.holdout) == 3
+
+
+def test_modal_evaluate_skips_holdout_for_a_win_under_the_bar(monkeypatch):
+    starmaps = []
+
+    class Fn:
+        def hydrate(self):
+            pass
+
+        def remote(self, files):
+            return {"ok": True, "artifact_id": "art", "output": "ok"}
+
+        def starmap(self, args):
+            starmaps.append(len(batch_tasks(args)))
+            return batch_rows(args, runtime_ms=1000)
+
+    mod = types.ModuleType("modal")
+    mod.exception = types.SimpleNamespace(NotFoundError=type("NotFoundError", (Exception,), {}))
+    mod.Function = types.SimpleNamespace(from_name=lambda app, name: Fn())
+    monkeypatch.setitem(sys.modules, "modal", mod)
+    b = ModalBench()
+    r = req(baseline=base(50))  # candidate 100 against a baseline of 50: +100%
+    r.bar = Bar(2.0, 2.0)
+    res = b.evaluate(r)
+    # mutation: ModalBench.evaluate not passing request.bar pays for a held-out run per win
+    assert starmaps == [3] and res.holdout is None and res.holdout_reason == "not_best"
 
 
 def test_modal_score_never_starmaps_an_empty_nonce_list(monkeypatch):

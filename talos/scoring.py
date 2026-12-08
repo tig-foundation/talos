@@ -182,15 +182,23 @@ def worst_track_shortfall(d: BundleDelta, bar: Bar, rule: BeatRule) -> str | Non
 
 
 def holdout_decision(baseline_training: list[NonceResult] | None, training: list[NonceResult],
-                     rule: BeatRule) -> tuple[bool, str]:
+                     rule: BeatRule, bar: Bar | None = None) -> tuple[bool, str]:
     """Whether to score the held-out set, and the reason recorded with the result. Lives here,
-    not in the bench, because the C3 job applies it inside the container with the same code."""
+    not in the bench, because the C3 job applies it inside the container with the same code.
+    `bar` is the best's, sent by the loop so the job applies the loop's rule: a candidate that
+    beats the baseline without clearing the best does not become the best, so the loop would
+    not read its held-out rows and the job does not score them ("not_best")."""
     if baseline_training is None:
         return True, "forced"
     try:
-        return (True, "won") if beats(baseline_training, training, rule) else (False, "not_won")
+        d = bundle_delta(baseline_training, training)
     except ScoringError:
         return False, "not_won"
+    if not _wins(d, rule):
+        return False, "not_won"
+    if bar is not None and not improves(d, bar, rule):
+        return False, "not_best"
+    return True, "won"
 
 
 def select(results: list[NonceResult], sets: list[NonceSet]) -> list[NonceResult]:

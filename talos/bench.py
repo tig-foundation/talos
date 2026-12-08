@@ -12,7 +12,7 @@ from talos.challenges import CHALLENGES, BeatRule, hardware_options, gpu_slug, m
 from talos.deploy_digest import marker_name
 from talos.diagnostics import dead_new_functions
 from talos.inside import NONCE_TIMEOUT_S
-from talos.scoring import holdout_decision
+from talos.scoring import Bar, holdout_decision
 from talos.types import CompileResult, NonceResult, NonceSet, SCORING_MODES
 
 # Rough Modal list prices, $/second, used only for budget accounting (marked estimated).
@@ -21,7 +21,8 @@ MEM_USD_PER_GIB_SECOND = 0.00000222
 # MEASURED from modal.com/pricing on 2026-09-24; one entry per GPU in MODAL_GPUS.
 GPU_USD_PER_SECOND = {"L40S": 0.000542, "A100-80GB": 0.000694, "H100": 0.001097}
 
-HOLDOUT_REASONS = ("won", "not_won", "forced", "not_compiled", "timeout", "dead_code")
+HOLDOUT_REASONS = ("won", "not_won", "not_best", "forced", "not_compiled", "timeout",
+                   "dead_code")
 
 _HASH_RE = re.compile(r"[0-9a-f]{64}")
 _C3_KEY_RE = re.compile(r"c3_key_[A-Za-z0-9_-]+")
@@ -100,6 +101,11 @@ class EvalRequest:
     # Only research candidates set it: the baseline, calibration and validation rows are used
     # nonce by nonce afterwards. Modal ignores it, since its batches all run at once.
     stop_at_error_ceiling: bool = False
+    # The best's mean and worst-track deltas. A job skips held-out for a candidate that beats
+    # the baseline without clearing it (holdout_reason "not_best"), because the loop checks
+    # only a new best on held-out. None when there is no best, and on the baseline,
+    # calibration and compile requests.
+    bar: Bar | None = None
 
     def __post_init__(self) -> None:
         if self.mode not in SCORING_MODES:
@@ -317,7 +323,8 @@ class ModalBench:
                           request.timeouts, request.hyperparameters, request.mode,
                           request.fuel_budgets_us)
               if request.training else [])
-        go, reason = holdout_decision(request.baseline_training, tr, request.rule)
+        go, reason = holdout_decision(request.baseline_training, tr, request.rule,
+                                      request.bar)
         ho = None
         if go:
             ho = (self._score(request.challenge, c.artifact_id, request.holdout, request.fuel,
@@ -383,7 +390,8 @@ class FakeBench:
         if dead_code(request, comp.output):
             return EvalResult(comp, [], None, "dead_code")
         tr = self._score(request.challenge, request.files, request.training, scores, request.mode)
-        go, reason = holdout_decision(request.baseline_training, tr, request.rule)
+        go, reason = holdout_decision(request.baseline_training, tr, request.rule,
+                                      request.bar)
         ho = None
         if go:
             self.holdout_runs += 1
