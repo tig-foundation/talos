@@ -173,8 +173,9 @@ A job started before a TIG dev image upgrade may not resume after it; see
 ### Submit
 
 When a job ends with `Status: won`, the code to submit is in `runs/<job_id>/package/submission/`.
-It is the confirmed candidate with the best training delta, which can be an earlier iteration
-than the training best: the package README then names the later iteration, whose code is in
+It is the confirmed candidate (a later pass replaces an earlier one only when its training delta
+clears it, see [Watch](#watch)), which can be an earlier iteration than the training best: the
+package README then names the later iteration, whose code is in
 `runs/<job_id>/best/`. The confirmed candidate's own files are also in
 `runs/<job_id>/confirmed/`. The submission folder holds a copy of TIG's submission `README.md`
 template next to the code. Fill out the template (algorithm name, copyright, submitter), then

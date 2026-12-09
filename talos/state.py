@@ -167,8 +167,9 @@ class JobState:
     # resumed from, and what it added. job.json keeps the budget the job started with;
     # talos/budget.py::effective_budget adds these to it.
     budget_extensions: list[dict] = field(default_factory=list)
-    # The candidate the package ships: the confirmed pass with the best training delta. `best`
-    # stays the research parent and the bar, so it can move on to an unconfirmed candidate.
+    # The candidate the package ships: the first confirmed pass, replaced by a later one whose
+    # training delta clears it (talos/loop.py::Loop._keep_confirmed). `best` stays the research
+    # parent and the bar, so it can move on to an unconfirmed candidate.
     # None until a pass, and for a state.json written before this field.
     confirmed_best: Candidate | None = None
 

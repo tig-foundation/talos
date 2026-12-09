@@ -75,7 +75,7 @@ that has died: Talos writes no lock file, so compare `last_event_ts` with the cu
 | `best.mean_rel_delta` | float or null | its mean training delta vs the baseline; null only for a state.json whose best has no recorded delta (Talos always writes one) |
 | `best.holdout_status` | string | `confirmed`, `false_positive` (its held-out run failed; the best is not cleared) or `not_scored` |
 | `best.holdout_mean_rel_delta` | float or null | its held-out mean delta, whether it passed or failed; null when not scored |
-| `confirmed_best` | object or null | the candidate the package ships: of the candidates confirmed on held-out nonces, the one with the best training delta. It can be an earlier iteration than `best`. Null until a candidate is confirmed |
+| `confirmed_best` | object or null | the candidate the package ships. The first candidate confirmed on held-out nonces becomes it, and a later confirmed candidate replaces it when its training delta clears it (a higher mean, and a worst track no further under it than the challenge's track tolerance). It can be an earlier iteration than `best`. Null until a candidate is confirmed |
 | `confirmed_best.iteration` | int | its iteration |
 | `confirmed_best.title` | string | its hypothesis title |
 | `confirmed_best.mean_rel_delta` | float or null | its mean training delta vs the baseline |
