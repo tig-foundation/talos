@@ -569,7 +569,7 @@ def test_tree_evidence_walks_from_the_shipped_node_not_the_later_best(tmp_path):
     st.best = replace(st.best, iteration=3, holdout=None)
     st.confirmed = [2]
     pkg = build_package(spec, st, store)
-    draft = (pkg / "evidence_draft.md").read_text()
+    draft = (pkg / "evidence_draft.md").read_text(encoding="utf-8")
     assert "Alpha step" in draft and "Beta step" in draft
     assert "Gamma step" not in draft
 
@@ -595,5 +595,6 @@ def test_greedy_evidence_stops_at_the_shipped_candidate(tmp_path):
     st = _with_later_unconfirmed_best(st)
     st.hypotheses.append({"iteration": 5, "against": 3, "title": "Later step",
                           "description": "d", "strategy_tag": "hybrid", "outcome": "improved"})
-    draft = (build_package(spec, st, store) / "evidence_draft.md").read_text()
+    draft = (build_package(spec, st, store)
+             / "evidence_draft.md").read_text(encoding="utf-8")
     assert "Bump k" in draft and "Later step" not in draft
