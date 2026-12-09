@@ -7,8 +7,9 @@ that runs Talos on a user's behalf. It is printed by `talos guide`. Follow it in
 
 - Talos runs an LLM research loop against one TIG challenge. It measures the current top mainnet
   algorithm as the baseline, asks an LLM for edits, compiles and scores each candidate on the
-  user's compute backend (Modal, C3 or local Docker), and stops when a candidate beats the
-  baseline on training and then held-out nonces, or when a budget runs out.
+  user's compute backend (Modal, C3 or local Docker), and stops when a budget runs out, or
+  with `--stop-on-win` at the first candidate that beats the baseline on training and then
+  held-out nonces.
 - Talos never submits anything to TIG. The user does that from the package Talos writes.
 - Talos spends the user's money: LLM calls on their provider account or CLI subscription, and
   compute on their Modal or C3 account. Every figure it shows is an estimate, not a bill.

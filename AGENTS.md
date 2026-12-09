@@ -11,8 +11,9 @@ Talos is a command-line tool that runs an LLM-driven research loop against one
 TIG challenge. It measures the current top-adoption mainnet algorithm once as
 the baseline, then has an LLM propose and edit candidates, compiles and scores
 each one with TIG's own `tig-runtime` and `tig-verifier` inside Modal
-containers in the user's own account, and stops when a candidate beats the
-baseline on training and then held-out nonces, or when the budget runs out.
+containers in the user's own account, and stops when the budget runs out, or
+with `--stop-on-win` at the first candidate that beats the baseline on
+training and then held-out nonces.
 Its output is a local, submit-ready package under `runs/<job_id>/package/`;
 the user submits it to TIG themselves. Talos is not a hosted service and not a
 swarm, it never submits on the user's behalf, and LLM-authored code never

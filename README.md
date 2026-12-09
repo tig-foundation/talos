@@ -10,9 +10,9 @@ Single-user autoresearch for [TIG](https://tig.foundation). You pick a TIG chall
 describe what to explore. An LLM then repeatedly edits the current top mainnet algorithm for
 that challenge, and each candidate is compiled and scored with TIG's own `tig-runtime` and
 `tig-verifier` on your own Modal or C3 account, or in Docker on your own machine. The run
-stops when a candidate beats the
-baseline on both training and held-out nonces, or when the budget runs out. The best
-candidate is written to a local, submit-ready package.
+goes on until the budget runs out, or with `--stop-on-win` until the first candidate that
+beats the baseline on both training and held-out nonces. The candidate that passed held-out,
+or the best one if none did, is written to a local, submit-ready package.
 
 Talos never submits to TIG for you, and LLM-authored code never runs outside a container.
 Only the `local` backend runs that container on your machine, with networking off,
