@@ -155,7 +155,8 @@ In a `--scoring native` job the comparisons between nodes use the score a candid
 with, which is the native score. A candidate that improves on the job's best is still validated
 on the metered runtime, and one that fails there is never a chain state. A candidate accepted
 into a chain without becoming the job's best is never validated, confirmed or packaged as the
-result, so "won" means what it meant before.
+result, so a job is `won` only through a candidate that became the job's best and passed
+held-out on the metered runtime.
 
 ### Temperature and reheating
 

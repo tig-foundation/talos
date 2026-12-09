@@ -539,7 +539,10 @@ One iteration of a job: its parent in the search tree, outcome, hypothesis (titl
 design family and the full description), training delta with the worst track and per-track
 deltas, the held-out result, and the paths of its saved files. For the best candidate it also
 prints the per-track tables, baseline against best, on the training and held-out nonces.
-`--iteration` defaults to `best`. `--json` prints one JSON object; see
+`--iteration` defaults to `best`, the training best that research builds on. After a held-out
+pass it can be a later iteration than the confirmed candidate the package ships;
+`talos status JOB_ID` names both, and `--iteration N` shows the confirmed one. `--json` prints
+one JSON object; see
 [docs/json-output.md](json-output.md).
 
 Exit code 0; 1 with a message on stderr when the job, the iteration or a best candidate does
