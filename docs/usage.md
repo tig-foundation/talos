@@ -91,12 +91,13 @@ and the time left.
 ```
 
 A candidate confirmed on the held-out nonces does not end the job: research goes on until a
-budget cap runs out, and the job then ends `won`. The package ships the confirmed candidate
-with the best training delta, not the most recent one: a later pass replaces it only if its
-training delta clears the confirmed one's (a higher mean, and the worst track no further
-below it than the challenge's track tolerance). A pass that does not replace it prints
-`; package keeps #N`. With `--stop-on-win` the job ends at the first pass instead, and the line
-reads `won:` in place of `confirmed:`.
+budget cap runs out, and the job then ends `won`. The package ships the confirmed candidate.
+Only a new best is checked on the held-out nonces, so a later pass has a higher training mean
+than the confirmed candidate. It replaces the confirmed candidate if its training delta
+clears the confirmed one's (a higher mean, and the worst track no further below it than the
+challenge's track tolerance). A pass that does not replace it prints `; package keeps #N`.
+With `--stop-on-win` the job ends at the first pass instead, and the line reads `won:` in
+place of `confirmed:`.
 
 The `±` figure after a scored delta is the paired standard error of the mean delta over the
 nonces. `4.0x noise` is the size (absolute value) of the delta divided by that error, and the

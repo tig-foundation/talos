@@ -23,6 +23,12 @@ pass becomes opt-in.
   within `track_tolerance`, issue #32). Most recent would not do: `scoring.improves` makes any
   baseline-beating candidate the research best, so a later pass can be weaker. Ranking on
   held-out would add selection on the shared held-out set.
+  Update 2026-12-09: the reason "a later pass can be weaker" no longer holds. Since PR #105
+  (`docs/ai/specs/2026-12-08-best-holds-until-cleared-design.md`) the best is replaced only by
+  a candidate that clears it, and only a new best is checked on held-out, so a later pass has
+  a higher training mean than the confirmed candidate. The check stays, as that design says.
+  It can still refuse a pass whose worst track fell further under the confirmed one's than
+  `track_tolerance` over several bests, which needs a tolerance above 0.
 - Final status: `won` if any candidate was confirmed, `exhausted` if none was. Exit codes keep
   their meaning (0 on `won`, 1 otherwise), so the tig-adi nightly runner needs no change.
 

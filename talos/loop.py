@@ -901,10 +901,14 @@ class Loop:
     def _keep_confirmed(self, cand: Candidate) -> bool:
         """A pass becomes the confirmed candidate, the one the package ships, if there is none
         yet or its training delta clears the confirmed one's (higher mean, worst track within
-        track_tolerance). Not the most recent pass: improves() makes any baseline-beater the
-        best, so a later pass can be weaker. Not ranked on held-out, which would add selection
-        on the shared held-out set. Both deltas are metered: a native candidate reaches
-        _confirm only after validation replaced its delta. Returns whether this pass became it."""
+        track_tolerance). Only a new best is checked on held-out, and each best clears the one
+        before it, so a later pass always has the higher mean. Its worst track can still be
+        too low: each new best may sit up to track_tolerance under the last one's worst track,
+        so over several bests it can fall further under the confirmed one's than the tolerance
+        allows. With a tolerance of 0 that cannot happen. Not ranked on held-out, which would
+        add selection on the shared held-out set. Both deltas are metered: a native candidate
+        reaches _confirm only after validation replaced its delta. Returns whether this pass
+        became it."""
         kept = self.state.confirmed_best
         d = cand.delta
         if kept is not None and not clears(d["mean_rel_delta"], d["worst_rel_delta"],

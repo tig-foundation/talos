@@ -574,13 +574,13 @@ def test_tree_evidence_walks_from_the_shipped_node_not_the_later_best(tmp_path):
     assert "Gamma step" not in draft
 
 
-def test_a_later_confirmed_but_weaker_best_is_not_called_unconfirmed(tmp_path):
-    # A weaker later pass is confirmed but not shipped (its training delta does not clear the
-    # shipped one's), so the README must not say it failed held-out.
+def test_a_later_confirmed_best_that_is_not_shipped_is_not_called_unconfirmed(tmp_path):
+    # A later pass is confirmed but not shipped when its training delta does not clear the
+    # shipped one's (a higher mean with a worst track too far under it), so the README must
+    # not say it failed held-out.
     # mutation: one "not confirmed" sentence for every later best misreports iteration 5
     spec, st, store = make(tmp_path)
     st = _with_later_unconfirmed_best(st)
-    st.best = replace(st.best, delta={"mean_rel_delta": 0.05})
     st.confirmed, st.false_positives = [3, 5], []
     readme = (build_package(spec, st, store) / "README.md").read_text()
     assert "#5" in readme and "not confirmed" not in readme
