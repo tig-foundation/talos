@@ -35,7 +35,7 @@ def test_status_table_and_json(tmp_path, monkeypatch, capsys):
     assert lines[0].startswith("JOB") and [ln.split()[0] for ln in lines[1:]] == ["J", "N", "P"]
     assert cli.main(["status", "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["schema_version"] == 1 and [j["job_id"] for j in out["jobs"]] == ["J", "N", "P"]
+    assert out["schema_version"] == 2 and [j["job_id"] for j in out["jobs"]] == ["J", "N", "P"]
 
 
 def test_status_with_no_jobs(tmp_path, monkeypatch, capsys):
@@ -43,7 +43,7 @@ def test_status_with_no_jobs(tmp_path, monkeypatch, capsys):
     assert cli.main(["status"]) == 0
     assert capsys.readouterr().out == f"no jobs under {tmp_path.resolve() / 'runs'}\n"
     assert cli.main(["status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"schema_version": 1, "jobs": []}
+    assert json.loads(capsys.readouterr().out) == {"schema_version": 2, "jobs": []}
 
 
 def test_status_reports_an_unreadable_job_on_stderr(tmp_path, monkeypatch, capsys):

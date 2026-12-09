@@ -19,7 +19,7 @@ from talos.report import ReportNode, holdout_points, read_timeline, report_nodes
 from talos.scoring import ScoringError, bundle_delta
 from talos.state import TERMINAL, JobSpec, JobState
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Statuses whose clock has stopped: hours spent is measured up to the last timeline event.
 _STOPPED = TERMINAL | {"paused"}

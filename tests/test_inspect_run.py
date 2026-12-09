@@ -158,7 +158,9 @@ def test_job_detail_budget_and_best(tmp_path):
                status="won", timeline=[{"kind": "x"}, {"kind": "won", "iteration": 2,
                "holdout": {"mean_rel_delta": 0.04, "worst_rel_delta": 0.01}}])
     d = job_detail(run, now=T0 + 10**6)
-    assert d["schema_version"] == SCHEMA_VERSION == 1
+    # mutation: leaving the version at 1 hides that `best` on a won job is no longer
+    # the shipped candidate (run to budget; read `confirmed_best`)
+    assert d["schema_version"] == SCHEMA_VERSION == 2
     assert d["budget"]["iterations"] == {"cap": 10, "spent": 2, "left": 8}
     assert d["budget"]["hours"] == {"cap": 2.0, "spent": pytest.approx(60 / 3600),
                                     "left": pytest.approx(2.0 - 60 / 3600)}
@@ -287,7 +289,7 @@ def test_show_pre_lineage_record_has_null_tracks(tmp_path):
                "worst_rel_delta": -0.01, "against": 0}])
     d = iteration_detail(run, 1)
     assert d["scores"]["tracks"] is None and d["scores"]["worst_track"] == "t"
-    assert d["parent"] == 0 and d["schema_version"] == 1
+    assert d["parent"] == 0 and d["schema_version"] == 2
 
 
 def test_show_best_has_tables_holdout_and_files(tmp_path, monkeypatch):

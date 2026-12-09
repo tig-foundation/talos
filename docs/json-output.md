@@ -6,9 +6,13 @@ JSON object to stdout and nothing else. They are for scripts and coding agents. 
 
 ## Stability
 
-- Every object has `"schema_version": 1` as a top-level key.
+- Every object has `"schema_version": 2` as a top-level key.
 - Adding a key is a compatible change and keeps the version. Removing or renaming a key, or
   changing what a value means, bumps `schema_version`.
+- Version 2 came with `talos run` researching until its budget runs out. Two values changed
+  their meaning: the status `won` no longer says that the job stopped at its first held-out
+  pass (`stop_reason` says how it stopped), and `best` on a `won` job is no longer always the
+  code the package ships. `confirmed_best` is.
 - Deltas are raw fractions: a +0.797% improvement is `0.00797`. Times are Unix seconds (a
   float, UTC). Money is US dollars.
 - An absent value is `null`; a documented key is never missing. A whole object can be `null`
@@ -31,7 +35,7 @@ With no jobs, `jobs` is `[]`.
 
 | key | type | meaning |
 |---|---|---|
-| `schema_version` | int | `1` |
+| `schema_version` | int | `2` |
 | `jobs` | list | one object per job |
 | `jobs[].job_id` | string | the directory name under `runs/` |
 | `jobs[].challenge` | string or null | the challenge, e.g. `knapsack` |
@@ -58,7 +62,7 @@ that has died: Talos writes no lock file, so compare `last_event_ts` with the cu
 
 | key | type | meaning |
 |---|---|---|
-| `schema_version` | int | `1` |
+| `schema_version` | int | `2` |
 | `job_id` | string | the directory name under `runs/` |
 | `job` | object | the job's settings from `job.json` (`JobSpec.redacted()`: without the nonce seed). Its fields follow `JobSpec` in `talos/state.py` and are outside this versioned contract |
 | `status` | string | the job status |
@@ -112,7 +116,7 @@ that has died: Talos writes no lock file, so compare `last_event_ts` with the cu
 
 | key | type | meaning |
 |---|---|---|
-| `schema_version` | int | `1` |
+| `schema_version` | int | `2` |
 | `job_id` | string | the directory name under `runs/` |
 | `iteration` | int | the iteration shown |
 | `parent` | int | the iteration it was built on; `0` is the root (the baseline, or the template) |
