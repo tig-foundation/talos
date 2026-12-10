@@ -161,8 +161,9 @@ talos run --challenge knapsack \
 ```
 
 `talos run` with no flags asks for each answer instead. Before it spends anything it prints a
-job summary. Press `Ctrl-C` once to stop: Talos packages the best candidate so far, and
-`talos run --resume <job_id>` continues later. `talos status` lists your jobs. When the job
+job summary. Press `Ctrl-C` once to stop: Talos packages the confirmed candidate if there is
+one and the best candidate so far otherwise, and `talos run --resume <job_id>` continues
+later. `talos status` lists your jobs. When the job
 stops, open `runs/<job_id>/package/report.html` in a browser to see how the search evolved
 (see [Where results land](https://github.com/FibonAdithya/talos#where-results-land)). Watching,
 stopping, resuming and submitting are covered in [Running a job](https://github.com/FibonAdithya/talos/blob/main/docs/usage.md#running-a-job).

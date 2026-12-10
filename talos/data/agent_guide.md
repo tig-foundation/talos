@@ -162,9 +162,11 @@ cannot be continued.
 
 ## 5. Reading results
 
-- `talos show JOB_ID --json`: the best candidate's hypothesis, training delta, worst track,
-  per-track deltas and held-out result. `--iteration N` shows another iteration.
-- `talos diff JOB_ID`: the best candidate as a unified diff against the baseline.
+- `talos show JOB_ID --json`: the training best's hypothesis, training delta, worst track,
+  per-track deltas and held-out result. `--iteration N` shows another iteration; pass
+  `confirmed_best.iteration` for the shipped candidate when it differs from `best`.
+- `talos diff JOB_ID`: the training best as a unified diff against the baseline.
+  `--iteration N` works as for `talos show`.
 - `runs/<job_id>/package/`: `README.md` (the submission steps), `scores.md` (per-nonce tables),
   `hypotheses.md` (every attempt and its outcome), `report.html` (the search on one page), and
   `submission/` (the code to submit). `talos report JOB_ID` rewrites `report.html`.
