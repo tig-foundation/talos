@@ -175,8 +175,9 @@ stopping, resuming and submitting are covered in [Running a job](https://github.
 | `local` | About 3 minutes for one knapsack build and 4 nonces (MEASURED 2026-09-25 on a 16-core, 30 GB machine; see [Local timings](https://github.com/FibonAdithya/talos/blob/main/docs/compute-backends.md#local-timings)). The first run per challenge also pulls the image, clones the pin and does a warm-up build: 90 s for knapsack with the image already pulled (MEASURED 2026-09-25, same machine). | £0: it runs on your machine. |
 | `modal` | not measured | not measured |
 
-Most jobs end `exhausted`: a budget ran out before a candidate beat the baseline on both
-training and held-out nonces. An `exhausted` job's package is not a candidate to submit, and
+Most jobs end `exhausted`: a budget ran out and no candidate beat the baseline on both
+training and held-out nonces. A job that confirmed a candidate before its budget ran out ends
+`won`. An `exhausted` job's package is not a candidate to submit, and
 `talos run --resume <job_id> --add-iterations N` (or another `--add-*` flag) continues it.
 
 ## Challenges
