@@ -233,11 +233,12 @@ def read_timeline(path: Path) -> list[dict]:
 
 
 def holdout_points(timeline: list[dict]) -> dict[int, float]:
-    """iteration -> held-out mean delta, from `won` and `false_positive` events that carry one."""
+    """iteration -> held-out mean delta, from `won`, `confirmed` (a pass that did not end the
+    run) and `false_positive` events that carry one."""
     out = {}
     for row in timeline:
         ho = row.get("holdout")
-        if (row.get("kind") in ("won", "false_positive") and isinstance(ho, dict)
+        if (row.get("kind") in ("won", "confirmed", "false_positive") and isinstance(ho, dict)
                 and isinstance(ho.get("mean_rel_delta"), (int, float))
                 and isinstance(row.get("iteration"), int)):
             out[row["iteration"]] = float(ho["mean_rel_delta"])
@@ -467,6 +468,13 @@ def _header(spec: JobSpec, state: JobState, timeline: list[dict],
             held = "false positive" + (ho_text or " (held-out not scored)")
         else:
             held = "not scored"
+    # The package ships the confirmed candidate; name it when research went on past it.
+    kept = state.confirmed_best
+    shipped_row = []
+    if kept is not None and (best is None or kept.iteration != best.iteration):
+        ho = holdout.get(kept.iteration)
+        shipped_row = [("Confirmed candidate (shipped)", f"#{kept.iteration}"
+                        + (f" (held-out {_pct(ho)})" if ho is not None else ""))]
     working = None if last is None else last - state.spend.started_at
     hours = ("n/a" if working is None else f"{working / 3600:.2f} h"
              + (f" of {eff.hours:g} h budget" if eff.hours is not None else ""))
@@ -479,7 +487,7 @@ def _header(spec: JobSpec, state: JobState, timeline: list[dict],
         budget += f"; after extensions: {_render_budget(eff)}"
     rows = [("Challenge", f"{r['challenge']} ({r['challenge_id']})"), ("Job", r["job_id"]),
             ("Status", state.status), ("Stop reason", state.stop_reason or "n/a"),
-            ("Best training delta", best_text), ("Held-out", held),
+            ("Best training delta", best_text), ("Held-out", held), *shipped_row,
             ("Baseline", state.baseline.name if state.baseline else "not measured"),
             ("LLM spend", _llm_spend_text(r["provider"], r["model"], state.spend.llm_usd,
                                           why=True)),

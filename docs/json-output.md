@@ -6,9 +6,13 @@ JSON object to stdout and nothing else. They are for scripts and coding agents. 
 
 ## Stability
 
-- Every object has `"schema_version": 1` as a top-level key.
+- Every object has `"schema_version": 2` as a top-level key.
 - Adding a key is a compatible change and keeps the version. Removing or renaming a key, or
   changing what a value means, bumps `schema_version`.
+- Version 2 came with `talos run` researching until its budget runs out. Two values changed
+  their meaning: the status `won` no longer says that the job stopped at its first held-out
+  pass (`stop_reason` says how it stopped), and `best` on a `won` job is no longer always the
+  code the package ships. `confirmed_best` is.
 - Deltas are raw fractions: a +0.797% improvement is `0.00797`. Times are Unix seconds (a
   float, UTC). Money is US dollars.
 - An absent value is `null`; a documented key is never missing. A whole object can be `null`
@@ -31,7 +35,7 @@ With no jobs, `jobs` is `[]`.
 
 | key | type | meaning |
 |---|---|---|
-| `schema_version` | int | `1` |
+| `schema_version` | int | `2` |
 | `jobs` | list | one object per job |
 | `jobs[].job_id` | string | the directory name under `runs/` |
 | `jobs[].challenge` | string or null | the challenge, e.g. `knapsack` |
@@ -48,14 +52,17 @@ With no jobs, `jobs` is `[]`.
 | `jobs[].error` | string or null | why the job could not be read; null unless `status` is `unreadable` |
 
 Statuses: `queued`, `measuring_baseline`, `researching`, `confirming`, `paused`, `won`,
-`exhausted`, `failed`, `cancelled`. A `researching` job may belong to a process that has died:
-Talos writes no lock file, so compare `last_event_ts` with the current time.
+`exhausted`, `failed`, `cancelled`. A job ends `won` when a budget cap runs out and at least
+one candidate was confirmed on the held-out nonces, or at the first such candidate when it was
+started with `talos run --stop-on-win`; `stop_reason` tells the two apart (a budget dimension, or
+`beat baseline on training and held-out nonces`). A `researching` job may belong to a process
+that has died: Talos writes no lock file, so compare `last_event_ts` with the current time.
 
 ## talos status JOB_ID --json
 
 | key | type | meaning |
 |---|---|---|
-| `schema_version` | int | `1` |
+| `schema_version` | int | `2` |
 | `job_id` | string | the directory name under `runs/` |
 | `job` | object | the job's settings from `job.json` (`JobSpec.redacted()`: without the nonce seed). Its fields follow `JobSpec` in `talos/state.py` and are outside this versioned contract |
 | `status` | string | the job status |
@@ -66,12 +73,17 @@ Talos writes no lock file, so compare `last_event_ts` with the current time.
 | `scoring` | object | research scoring |
 | `scoring.requested` | string | `metered` or `native`, as `talos run --scoring` set it |
 | `scoring.actual` | string or null | what research scoring runs; null before calibration |
-| `best` | object or null | the current best candidate; null with no candidate |
+| `best` | object or null | the current best candidate (the training best that research builds on); null with no candidate. On a `won` job it is not necessarily the code in the package: a job that runs to its budget can move on to a later, unconfirmed candidate. Read `confirmed_best` for the shipped candidate |
 | `best.iteration` | int | its iteration |
 | `best.title` | string | its hypothesis title |
 | `best.mean_rel_delta` | float or null | its mean training delta vs the baseline; null only for a state.json whose best has no recorded delta (Talos always writes one) |
 | `best.holdout_status` | string | `confirmed`, `false_positive` (its held-out run failed; the best is not cleared) or `not_scored` |
 | `best.holdout_mean_rel_delta` | float or null | its held-out mean delta, whether it passed or failed; null when not scored |
+| `confirmed_best` | object or null | the candidate the package ships. The first candidate confirmed on held-out nonces becomes it, and a later confirmed candidate replaces it when its training delta clears it (a higher mean, and a worst track no further under it than the challenge's track tolerance). It can be an earlier iteration than `best`. Null until a candidate is confirmed |
+| `confirmed_best.iteration` | int | its iteration |
+| `confirmed_best.title` | string | its hypothesis title |
+| `confirmed_best.mean_rel_delta` | float or null | its mean training delta vs the baseline |
+| `confirmed_best.holdout_mean_rel_delta` | float or null | its held-out mean delta; null when the timeline has no event for it |
 | `budget` | object | the caps after any `--add-*` extensions, and spend |
 | `budget.iterations.cap` | int or null | null means no cap |
 | `budget.iterations.spent` | int | iterations run |
@@ -93,7 +105,7 @@ Talos writes no lock file, so compare `last_event_ts` with the current time.
 | `activity.pending.purpose` | int or string | the iteration number, or `baseline` and similar |
 | `activity.pending.title` | string or null | the hypothesis title, when it has one |
 | `activity.last_event` | object or null | the last readable timeline event; null when none |
-| `activity.last_event.kind` | string | the event kind, e.g. `scored`, `hypothesis`, `won` |
+| `activity.last_event.kind` | string | the event kind, e.g. `scored`, `hypothesis`, `confirmed` (a candidate passed held-out and research goes on), `won` (a candidate passed held-out and the job stopped on it, `--stop-on-win`) |
 | `activity.last_event.ts` | float | its time |
 | `activity.last_event.iteration` | int or null | its iteration, when it has one |
 | `activity.last_event.text` | string | the one-line summary `talos run` prints for it, or the kind |
@@ -104,7 +116,7 @@ Talos writes no lock file, so compare `last_event_ts` with the current time.
 
 | key | type | meaning |
 |---|---|---|
-| `schema_version` | int | `1` |
+| `schema_version` | int | `2` |
 | `job_id` | string | the directory name under `runs/` |
 | `iteration` | int | the iteration shown |
 | `parent` | int | the iteration it was built on; `0` is the root (the baseline, or the template) |

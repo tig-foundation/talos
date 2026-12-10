@@ -497,3 +497,26 @@ def test_report_script_carries_the_shared_state_words(tmp_path):
     html = rendered(tmp_path, _scored(1))
     for word in NOISE_WORDS.values():
         assert word.replace("±", "\\u00b1") in html
+
+
+def test_holdout_points_include_confirmed_events():
+    # mutation: leaving "confirmed" out drops every mid-run pass from the chart
+    rows = [{"kind": "confirmed", "iteration": 3, "holdout": {"mean_rel_delta": 0.01}},
+            {"kind": "false_positive", "iteration": 5, "holdout": {"mean_rel_delta": -0.02}}]
+    assert holdout_points(rows) == {3: 0.01, 5: -0.02}
+
+
+def test_summary_names_the_shipped_confirmed_candidate(tmp_path):
+    # mutation: no row for it hides that the package ships #2, not the best #3
+    from dataclasses import replace
+    spec, st, store = make_run(tmp_path, _scored(3), best=3, confirmed=[2],
+                               timeline=[{"kind": "confirmed", "iteration": 2,
+                                          "holdout": {"mean_rel_delta": 0.015}}])
+    st.confirmed_best = replace(st.best, iteration=2)
+    assert "Confirmed candidate (shipped)" in _render(spec, st, store)
+    assert "#2 (held-out +1.500%)" in _render(spec, st, store)
+    # mutation: showing the row when there is no confirmed candidate, or when it is the best
+    st.confirmed_best = None
+    assert "Confirmed candidate (shipped)" not in _render(spec, st, store)
+    st.confirmed_best = st.best
+    assert "Confirmed candidate (shipped)" not in _render(spec, st, store)

@@ -67,6 +67,7 @@ Job summary
   search:    start mainnet, greedy, 1 chain(s), scoring native
   hyperparameters: 1/1 tracks from mainnet
   budget:    1 iterations, compute $20.00
+  stop:      when the budget runs out
   backend:   fake (in-process, no charge)
   results:   /home/you/.talos/workspace/runs/20261026-142231-knapsack
 ```
@@ -86,8 +87,17 @@ and the time left.
 [10:49:12] #1 scored +1.000% vs baseline (±0.250%, 4.0x noise, clear; worst track +1.000%, errors 0.0%, runtime x1.00)
 [10:49:12] #1 new best | best +1.000% | llm $0.02 | compute ≈$1.28 | 3.9h left
 [10:49:12] #1 confirming on held-out nonces
-[10:49:12] #1 won: held-out +1.000% vs baseline (worst track +1.000%)
+[10:49:12] #1 confirmed: held-out +1.000% vs baseline (worst track +1.000%)
 ```
+
+A candidate confirmed on the held-out nonces does not end the job: research goes on until a
+budget cap runs out, and the job then ends `won`. The package ships the confirmed candidate.
+Only a new best is checked on the held-out nonces, so a later pass has a higher training mean
+than the confirmed candidate. It replaces the confirmed candidate if its training delta
+clears the confirmed one's (a higher mean, and the worst track no further below it than the
+challenge's track tolerance). A pass that does not replace it prints `; package keeps #N`.
+With `--stop-on-win` the job ends at the first pass instead, and the line reads `won:` in
+place of `confirmed:`.
 
 The `±` figure after a scored delta is the paired standard error of the mean delta over the
 nonces. `4.0x noise` is the size (absolute value) of the delta divided by that error, and the
@@ -126,8 +136,9 @@ next step without improving the job's best reads `kept as the chain's next step`
 
 ### Stop
 
-Press `Ctrl-C` once. Talos stops at the next safe point, packages the best candidate found
-so far, and prints the final status. The job can be resumed later.
+Press `Ctrl-C` once. Talos stops at the next safe point, packages the confirmed candidate if
+there is one and the best candidate so far otherwise, and prints the final status. The job
+can be resumed later.
 
 For a `talos run` started in the background from a script, send one SIGINT instead:
 `kill -INT <pid>`. A plain `kill` (SIGTERM) or `kill -9` ends it without writing the package.
@@ -153,24 +164,32 @@ Nothing is re-measured: the job keeps its baseline, nonces, hardware, calibratio
 candidate and lineage. An annealing job continues at the temperature its spend gives on the
 new total budget, rather than reheating. If another cap is still spent (say `--add-iterations`
 on a job out of hours), the extension is refused and names the flag to add. The `--add-*`
-flags also work on any job `--resume` accepts. A `won` job cannot be continued.
+flags also work on any job `--resume` accepts. A `won` job that ran out of budget continues
+the same way, keeping its confirmed candidate. A `won` job stopped by `--stop-on-win` cannot be
+continued.
 
 A job started before a TIG dev image upgrade may not resume after it; see
 [Upgrading the TIG dev image](maintainers.md#upgrading-the-tig-dev-image).
 
 ### Submit
 
-When a job ends with `Status: won`, the code to submit is in `runs/<job_id>/package/submission/`,
-next to a copy of TIG's submission `README.md` template. Fill out the template (algorithm name,
-copyright, submitter), then copy the folder's contents into
+When a job ends with `Status: won`, the code to submit is in `runs/<job_id>/package/submission/`.
+It is the confirmed candidate (a later pass replaces an earlier one only when its training delta
+clears it, see [Watch](#watch)), which can be an earlier iteration than the training best: the
+package README then names the later iteration, whose code is in
+`runs/<job_id>/best/`. The confirmed candidate's own files are also in
+`runs/<job_id>/confirmed/`. The submission folder holds a copy of TIG's submission `README.md`
+template next to the code. Fill out the template (algorithm name, copyright, submitter), then
+copy the folder's contents into
 `tig-algorithms/src/<challenge>/<your_name>/` in a monorepo checkout.
 `runs/<job_id>/package/README.md` lists the steps. `evidence_draft.md` in the same directory
 is a partly filled-in advance-evidence template. You submit it yourself; Talos does not.
 
-A job that ends any other way still writes a package with its best candidate in
-`runs/<job_id>/package/submission/`, but that candidate has not beaten the baseline on
-held-out nonces, and the package README says so. The last line of the run's output says the
-same instead of telling you to submit it.
+A job that is cancelled or fails after a candidate was confirmed still ships that candidate,
+and the last line of the output tells you to submit it. A job with no confirmed candidate still
+writes a package with its best candidate in `runs/<job_id>/package/submission/`, but that
+candidate has not beaten the baseline on held-out nonces, and the package README says so. The
+last line of the run's output says the same instead of telling you to submit it.
 
 ## Command reference
 
@@ -366,7 +385,8 @@ that is not tested.
 | `--budget-hours N` | Wall-clock cap in hours. |
 | `--budget-iterations N` | Iteration cap. |
 | `--budget-compute-usd N` | Estimated compute spend cap in USD. |
-| `--resume JOB_ID` | Continue a job that was interrupted, cancelled, paused or failed, or an `exhausted` job given an `--add-*` flag. Cannot change its mode, track, hyperparameters, nonces, start, search or chains. |
+| `--stop-on-win` | End the job at the first candidate confirmed on held-out nonces, instead of researching until a budget cap runs out. Fixed when the job starts: refused with `--resume`. |
+| `--resume JOB_ID` | Continue a job that was interrupted, cancelled, paused or failed, or an `exhausted` job, or a `won` job that ran out of budget, given an `--add-*` flag. A `won` job stopped by `--stop-on-win` cannot be continued. Cannot change its mode, track, hyperparameters, nonces, start, search, chains or stop rule. |
 | `--add-iterations N` | Adds N to the job's iteration cap. Only with `--resume`; refused for a cap the job was started without. |
 | `--add-hours N` | Adds N to the job's wall-clock cap. Only with `--resume`; refused for a cap the job was started without. |
 | `--add-usd N` | Adds N to the job's LLM spend cap. Only with `--resume`; refused for a cap the job was started without. |
@@ -437,7 +457,7 @@ reports no cost), and the only budget is `--budget-usd` (a dollar cap it could n
 the mainnet challenge id no longer matches `talos/challenges.py`; mainnet gives no fuel
 budget for the challenge; or, on C3, the challenge's dev image tag is not on GHCR.
 
-Exit code 0 when the job ends `won`, or when you decline the confirmation; 1 when it ends any other way, or when the mainnet or
+Exit code 0 when the job ends `won` (at least one candidate was confirmed on held-out nonces), or when you decline the confirmation; 1 when it ends any other way, or when the mainnet or
 dev image check stops it; 2 for invalid arguments, a missing config, or a missing API key. 130 when an interrupt lands outside the research
 loop. Before the loop, a job already written under `runs/` is left `cancelled` and `--resume`
 continues it; after the loop (while the package is written) the job keeps the status it stopped
@@ -504,8 +524,10 @@ to a process that has died.
 [docs/json-output.md](json-output.md). The command reads `runs/` only: no config,
 credentials or network. Exit code 0, or 1 with a message on stderr for an unknown job id.
 
-Status is one of `queued`, `measuring_baseline`, `researching`, `confirming`, `won`,
-`exhausted` (a budget ran out; resumable with `--add-*`), `cancelled` (Ctrl-C or one SIGINT before
+Status is one of `queued`, `measuring_baseline`, `researching`, `confirming`, `won` (a
+candidate was confirmed; resumable with `--add-*` when a budget ran out, not after
+`--stop-on-win`), `exhausted` (a budget ran out with no confirmed candidate; resumable with
+`--add-*`), `cancelled` (Ctrl-C or one SIGINT before
 the job had stopped; resumable), `paused`
 (the compute backend was unreachable) or `failed` (the reason is in `state.json` and the last
 lines of `timeline.jsonl`).
@@ -520,7 +542,10 @@ One iteration of a job: its parent in the search tree, outcome, hypothesis (titl
 design family and the full description), training delta with the worst track and per-track
 deltas, the held-out result, and the paths of its saved files. For the best candidate it also
 prints the per-track tables, baseline against best, on the training and held-out nonces.
-`--iteration` defaults to `best`. `--json` prints one JSON object; see
+`--iteration` defaults to `best`, the training best that research builds on. After a held-out
+pass it can be a later iteration than the confirmed candidate the package ships;
+`talos status JOB_ID` names both, and `--iteration N` shows the confirmed one. `--json` prints
+one JSON object; see
 [docs/json-output.md](json-output.md).
 
 Exit code 0; 1 with a message on stderr when the job, the iteration or a best candidate does
@@ -603,14 +628,15 @@ Each job gets a directory under `runs/` in the workspace:
 
 | Path | Contents |
 |---|---|
-| `runs/<job_id>/job.json` | The job's fixed inputs: challenge, direction, provider, model, mode, budget, nonces, fuel, track, baseline algorithm, hyperparameters, scoring, start, search, chains and the annealing settings. Written once. Its budget is the starting budget; a job resumed with `--add-*` runs on that budget plus the extensions in `state.json`. |
-| `runs/<job_id>/state.json` | Progress: status, iteration, spend, the best candidate, the hypothesis log, and the lineage tree (`nodes`, one per iteration, and `chains`, each chain's current node, best node and stall count). A job resumed with `--add-*` records each extension in `budget_extensions` (when, at which iteration, the status it was resumed from, and what it added). A `--scoring native` job also records its scoring, its per-track time budgets and a `validations` list: one entry per candidate that improved natively, with its iteration, its outcome (`validated` or `demoted`) and the reason it was demoted. |
-| `runs/<job_id>/timeline.jsonl` | One JSON event per line; the same events the terminal prints. A `scored` event carries `mean_rel_se`, `noise_ratio`, `noise_band`, `noise_state` and `track_rel_se` (the standard error of each track's delta). A resume with `--add-*` adds `budget_extended` (the additions and the resulting budget). A native job adds `calibrated` (the budgets), `validating`, `validated` and `demoted` (with its reason); `calibration_fallback` says the job scores metered and why. A tree job (anneal, several chains or a template start) adds `accept` (one per scored candidate: chain, node, parent, family, score, decision, probability, temperature) and `reheat`. |
+| `runs/<job_id>/job.json` | The job's fixed inputs: challenge, direction, provider, model, mode, budget, nonces, fuel, track, baseline algorithm, hyperparameters, scoring, start, search, chains, the annealing settings and `stop_on_win` (`--stop-on-win`). Written once. Its budget is the starting budget; a job resumed with `--add-*` runs on that budget plus the extensions in `state.json`. |
+| `runs/<job_id>/state.json` | Progress: status, iteration, spend, the best candidate, the confirmed candidate (`confirmed_best`: the one the package ships, null until a candidate passes held-out), the hypothesis log, and the lineage tree (`nodes`, one per iteration, and `chains`, each chain's current node, best node and stall count). A job resumed with `--add-*` records each extension in `budget_extensions` (when, at which iteration, the status it was resumed from, and what it added). A `--scoring native` job also records its scoring, its per-track time budgets and a `validations` list: one entry per candidate that improved natively, with its iteration, its outcome (`validated` or `demoted`) and the reason it was demoted. |
+| `runs/<job_id>/timeline.jsonl` | One JSON event per line; the same events the terminal prints. A `scored` event carries `mean_rel_se`, `noise_ratio`, `noise_band`, `noise_state` and `track_rel_se` (the standard error of each track's delta). A candidate that passes held-out adds `confirmed` (the held-out delta, `shipped`, the iteration the package holds after this pass, and `replaced`, whether this pass became it); a job started with `--stop-on-win` adds `won` instead and stops. A resume with `--add-*` adds `budget_extended` (the additions and the resulting budget). A native job adds `calibrated` (the budgets), `validating`, `validated` and `demoted` (with its reason); `calibration_fallback` says the job scores metered and why. A tree job (anneal, several chains or a template start) adds `accept` (one per scored candidate: chain, node, parent, family, score, decision, probability, temperature) and `reheat`. |
 | `runs/<job_id>/tacit.md` | Your direction, plus lessons the LLM distilled from failed attempts. |
 | `runs/<job_id>/baseline/` | The baseline algorithm's files and its per-nonce results. |
 | `runs/<job_id>/challenge/` | A `--start template` job only: the challenge files and the template the LLM was shown (`template.rs`, plus `template.cu` on a GPU challenge). |
 | `runs/<job_id>/iterations/<n>/` | Each candidate's files and its hypothesis. |
-| `runs/<job_id>/best/` | The best candidate's files so far. |
+| `runs/<job_id>/best/` | The best candidate's files so far: the code the next iteration edits. After a held-out pass it can be a later candidate than the confirmed one. |
+| `runs/<job_id>/confirmed/` | The confirmed candidate's files: the candidate that passed held-out, which the package ships. Absent until a candidate passes. |
 | `runs/<job_id>/package/` | The hand-back package, written when the job stops. |
 | `runs/<job_id>/package.zip` | The same package, zipped. |
 
@@ -618,7 +644,7 @@ The package directory holds:
 
 | File | Contents |
 |---|---|
-| `submission` | A folder with the candidate to submit: the best algorithm's `.rs` and `.cu` files and TIG's submission `README.md` template, to fill out. Absent when the job produced no candidate. |
+| `submission` | A folder with the candidate to submit: the `.rs` and `.cu` files of the confirmed candidate, or of the best candidate when none was confirmed, and TIG's submission `README.md` template, to fill out. Absent when the job produced no candidate. |
 | `diff_vs_baseline.patch` | The candidate as a patch against the baseline. A `--start template` job writes `diff_vs_template.patch` instead, against the empty template. |
 | lineage.json, lineage.md | The search tree: every iteration's node and each chain's state (lineage.json), and the path from the root to the best node with a per-design-family table (lineage.md). Written when the job recorded any node. |
 | `scores.md` | Per-nonce tables for baseline and candidate on training and held-out nonces. A focused job (`--track`) adds a regression-guard table for the other tracks. Under each table's summary it adds `mean_rel_se: ±…  noise: N.Nx (band)` and a `per track:` line; the evidence draft for the TIG submission does not have them. |

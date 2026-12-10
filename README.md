@@ -9,10 +9,11 @@
 Single-user autoresearch for [TIG](https://tig.foundation). You pick a TIG challenge and
 describe what to explore. An LLM then repeatedly edits the current top mainnet algorithm for
 that challenge, and each candidate is compiled and scored with TIG's own `tig-runtime` and
-`tig-verifier` on your own Modal or C3 account, or in Docker on your own machine. The run
-stops when a candidate beats the
-baseline on both training and held-out nonces, or when the budget runs out. The best
-candidate is written to a local, submit-ready package.
+`tig-verifier` on your own Modal or C3 account, or in Docker on your own machine. By
+default the run goes on until the budget runs out. With `--stop-on-win` it stops earlier, at
+the first candidate that beats the baseline on both training and held-out nonces. The
+candidate that passed held-out, or the best one if none did, is written to a local,
+submit-ready package.
 
 Talos never submits to TIG for you, and LLM-authored code never runs outside a container.
 Only the `local` backend runs that container on your machine, with networking off,
@@ -160,8 +161,9 @@ talos run --challenge knapsack \
 ```
 
 `talos run` with no flags asks for each answer instead. Before it spends anything it prints a
-job summary. Press `Ctrl-C` once to stop: Talos packages the best candidate so far, and
-`talos run --resume <job_id>` continues later. `talos status` lists your jobs. When the job
+job summary. Press `Ctrl-C` once to stop: Talos packages the confirmed candidate if there is
+one and the best candidate so far otherwise, and `talos run --resume <job_id>` continues
+later. `talos status` lists your jobs. When the job
 stops, open `runs/<job_id>/package/report.html` in a browser to see how the search evolved
 (see [Where results land](https://github.com/FibonAdithya/talos#where-results-land)). Watching,
 stopping, resuming and submitting are covered in [Running a job](https://github.com/FibonAdithya/talos/blob/main/docs/usage.md#running-a-job).
@@ -174,8 +176,9 @@ stopping, resuming and submitting are covered in [Running a job](https://github.
 | `local` | About 3 minutes for one knapsack build and 4 nonces (MEASURED 2026-09-25 on a 16-core, 30 GB machine; see [Local timings](https://github.com/FibonAdithya/talos/blob/main/docs/compute-backends.md#local-timings)). The first run per challenge also pulls the image, clones the pin and does a warm-up build: 90 s for knapsack with the image already pulled (MEASURED 2026-09-25, same machine). | £0: it runs on your machine. |
 | `modal` | not measured | not measured |
 
-Most jobs end `exhausted`: a budget ran out before a candidate beat the baseline on both
-training and held-out nonces. An `exhausted` job's package is not a candidate to submit, and
+Most jobs end `exhausted`: a budget ran out and no candidate beat the baseline on both
+training and held-out nonces. A job that confirmed a candidate before its budget ran out ends
+`won`. An `exhausted` job's package is not a candidate to submit, and
 `talos run --resume <job_id> --add-iterations N` (or another `--add-*` flag) continues it.
 
 ## Challenges

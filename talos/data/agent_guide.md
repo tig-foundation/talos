@@ -6,9 +6,10 @@ that runs Talos on a user's behalf. It is printed by `talos guide`. Follow it in
 ## 1. What Talos does and does not do
 
 - Talos runs an LLM research loop against one TIG challenge. It measures the current top mainnet
-  algorithm as the baseline, asks an LLM for edits, compiles and scores each candidate on the
-  user's compute backend (Modal, C3 or local Docker), and stops when a candidate beats the
-  baseline on training and then held-out nonces, or when a budget runs out.
+  algorithm as the baseline, asks an LLM for edits, and compiles and scores each candidate on
+  the user's compute backend (Modal, C3 or local Docker). By default a job runs until a budget
+  runs out. With `--stop-on-win` it stops earlier, at the first candidate that beats the
+  baseline on training and then held-out nonces.
 - Talos never submits anything to TIG. The user does that from the package Talos writes.
 - Talos spends the user's money: LLM calls on their provider account or CLI subscription, and
   compute on their Modal or C3 account. Every figure it shows is an estimate, not a bill.
@@ -118,8 +119,8 @@ Then poll, at most every minute or two:
 talos status JOB_ID --json
 ```
 
-Read `status`, `stop_reason`, `iteration`, `best`, `budget` (each cap's `spent` and `left`) and
-`last_event_ts`. The full schema is at
+Read `status`, `stop_reason`, `iteration`, `best`, `confirmed_best`, `budget` (each cap's
+`spent` and `left`) and `last_event_ts`. The full schema is at
 https://github.com/FibonAdithya/talos/blob/main/docs/json-output.md. `talos status --json` lists
 every job, if you lost the id.
 
@@ -128,8 +129,8 @@ every job, if you lost the id.
 | `queued`, `measuring_baseline` | starting; the baseline is measured once per job |
 | `researching` | the loop is running iterations |
 | `confirming` | a new best candidate beat the baseline on training; it is being scored on held-out nonces |
-| `won` | the best candidate beat the baseline on training and held-out nonces; the job has stopped |
-| `exhausted` | a budget ran out first; the job has stopped |
+| `won` | the job has stopped and at least one candidate beat the baseline on training and held-out nonces. By default a job runs until a budget runs out (`stop_reason` names it); with `--stop-on-win` it stops at the first such candidate |
+| `exhausted` | a budget ran out and no candidate passed held-out; the job has stopped |
 | `cancelled` | stopped by the user (one SIGINT); resumable |
 | `paused` | the compute backend was unreachable; resumable |
 | `failed` | an error stopped it; `stop_reason` says why |
@@ -155,14 +156,17 @@ on the budgets to stop it.
 
 `talos run --resume JOB_ID` continues a `cancelled`, `paused` or `failed` job, or a job whose
 process died. It keeps the job's settings and spend, and it spends money, so ask the user first
-(section 2). An `exhausted` job continues only with an `--add-*` flag, and those need the user's
-agreement too. A `won` job cannot be continued.
+(section 2). An `exhausted` job, or a `won` job that ran out of budget, continues only with an
+`--add-*` flag, and those need the user's agreement too. A `won` job stopped by `--stop-on-win`
+cannot be continued.
 
 ## 5. Reading results
 
-- `talos show JOB_ID --json`: the best candidate's hypothesis, training delta, worst track,
-  per-track deltas and held-out result. `--iteration N` shows another iteration.
-- `talos diff JOB_ID`: the best candidate as a unified diff against the baseline.
+- `talos show JOB_ID --json`: the training best's hypothesis, training delta, worst track,
+  per-track deltas and held-out result. `--iteration N` shows another iteration; pass
+  `confirmed_best.iteration` for the shipped candidate when it differs from `best`.
+- `talos diff JOB_ID`: the training best as a unified diff against the baseline.
+  `--iteration N` works as for `talos show`.
 - `runs/<job_id>/package/`: `README.md` (the submission steps), `scores.md` (per-nonce tables),
   `hypotheses.md` (every attempt and its outcome), `report.html` (the search on one page), and
   `submission/` (the code to submit). `talos report JOB_ID` rewrites `report.html`.
@@ -171,8 +175,10 @@ Deltas in the JSON output are fractions: `0.00797` is +0.797%.
 
 What counts:
 
-- Only a `won` job's candidate has beaten the baseline on held-out nonces. Its held-out status is
-  `confirmed`.
+- Only a confirmed candidate has beaten the baseline on held-out nonces: `confirmed_best` in
+  `talos status JOB_ID --json`, set on every `won` job and possibly on a `cancelled` or `failed`
+  one. The package ships it. It can be an earlier iteration than `best`, the training best that
+  research went on from; then `best` is not the code in the package.
 - An `exhausted` job still has a package, but its best candidate has not passed held-out. If its
   held-out status is `false_positive`, it beat the baseline on training and lost on held-out
   nonces: tell the user it is not a candidate to submit.
@@ -186,14 +192,15 @@ When the job stops, report in this shape. Take the values from `talos status JOB
 
 ```
 Outcome: won | exhausted | cancelled | paused | failed  (stop_reason)
-Best candidate: iteration N, "<title>", training delta +X.XXX% (worst track <name> +Y.YYY%)
+Shipped candidate: iteration N, "<title>", training delta +X.XXX% (worst track <name> +Y.YYY%)
 Held-out: confirmed +Z.ZZZ% | false_positive +Z.ZZZ% | not scored
 Spend: LLM $A.AA (measured | not measured: <reason>), compute ≈$B.BB (estimate)
 Package: runs/<job_id>/package/
 Next step: <one suggestion, such as submitting, or resuming with more budget if the user agrees>
 ```
 
-Do not tell the user to submit anything unless the outcome is `won` on a real job (not a demo).
+The shipped candidate is `confirmed_best` when it is set, else `best`. Do not tell the user to
+submit anything unless `confirmed_best` is set on a real job (not a demo).
 After a demo, the next step is for the user to run `talos setup` themselves (it asks for
 credentials interactively), then for you to run `talos doctor`.
 

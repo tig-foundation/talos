@@ -31,9 +31,11 @@ flowchart TD
     confirm["Score held-out nonces<br/>with --track: also the other tracks' training nonces"]
     confirmed{"Still beats the baseline?<br/>with --track: no other track worse"}
     failed["Record the outcome in the hypothesis log<br/>after 3 iterations in a row without improvement,<br/>the LLM distills a lesson into tacit.md"]
+    keep["Keep as the confirmed candidate (runs/JOB_ID/confirmed/)<br/>if it is the first, or its training delta clears the confirmed one's"]
+    stoponwin{"--stop-on-win?"}
     won["Status: won"]
-    stop["Status: exhausted, cancelled (Ctrl-C or one SIGINT), failed or paused"]
-    package["Write runs/JOB_ID/package/ and package.zip<br/>best candidate, diff, scores, evidence draft"]
+    stop["Out of budget: won if a candidate was confirmed, else exhausted<br/>or cancelled (Ctrl-C or one SIGINT), failed or paused"]
+    package["Write runs/JOB_ID/package/ and package.zip<br/>confirmed candidate if any, else the best: diff, scores, evidence draft"]
 
     setup --> start --> spec --> baseline --> budget
     budget -- yes --> propose --> scope
@@ -50,16 +52,20 @@ flowchart TD
     beats -- no --> failed
     beats -- yes --> confirm --> confirmed
     confirmed -- no --> failed
-    confirmed -- yes --> won
+    confirmed -- yes --> keep --> stoponwin
+    stoponwin -- yes --> won
+    stoponwin -- "no (the default)" --> budget
     failed --> budget
     won --> package
     stop --> package
 ```
 
-A stopped job can be resumed with `talos run --resume`. An `exhausted` one resumes only with
-added budget (`--add-*`): `talos/extend.py::extend` records the extension in
-`state.budget_extensions`, and every budget check reads `talos/budget.py::effective_budget`,
-the job's original budget plus its extensions. `job.json` is not rewritten.
+A stopped job can be resumed with `talos run --resume`. An `exhausted` one, or a `won` one that
+ran out of budget, resumes only with added budget (`--add-*`). A job that stopped on a win
+(`--stop-on-win`) cannot be resumed. With added budget, `talos/extend.py::extend` records the
+extension in `state.budget_extensions`, and every budget check reads
+`talos/budget.py::effective_budget`, the job's original budget plus its extensions. `job.json`
+is not rewritten.
 
 Baseline and candidates are always scored on the same nonces, fuel and hardware class, and
 on the same hyperparameters except in a `--start template` job, so the delta between them
@@ -96,9 +102,10 @@ that beats the baseline with a lower score than the best is recorded as `failed:
 best's mean never decreases. A higher mean bought by regressing one track does not become the best
 (issue #32). Such a candidate is recorded as `failed:score`, with an `error` naming the track,
 which the next prompt's recall block shows. Only a candidate that became the best and beats the
-baseline is checked on held-out (`talos/loop.py::Loop._score_candidate`), so the confirmed
-candidate is always the best. The scoring job applies the same rule before it scores held-out
-(`talos/scoring.py::holdout_decision`). The request carries the best's bar
+baseline is checked on held-out (`talos/loop.py::Loop._score_candidate`), so a candidate is
+the best when it is confirmed. Research goes on after a pass, so a later best can be
+unconfirmed; the package ships `confirmed_best`. The scoring job applies the same rule before
+it scores held-out (`talos/scoring.py::holdout_decision`). The request carries the best's bar
 (`talos/bench.py::EvalRequest`), so a candidate that beats the baseline without clearing it
 comes back with the held-out reason `not_best` and no held-out rows.
 
@@ -149,7 +156,8 @@ In a `--scoring native` job the comparisons between nodes use the score a candid
 with, which is the native score. A candidate that improves on the job's best is still validated
 on the metered runtime, and one that fails there is never a chain state. A candidate accepted
 into a chain without becoming the job's best is never validated, confirmed or packaged as the
-result, so "won" means what it meant before.
+result, so a job is `won` only through a candidate that became the job's best and passed
+held-out on the metered runtime.
 
 ### Temperature and reheating
 

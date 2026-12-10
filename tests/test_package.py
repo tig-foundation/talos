@@ -508,3 +508,93 @@ def test_scores_markdown_names_identical_on_every_nonce():
     md = scores_markdown(T4, list(T4), BeatRule())
     assert "noise: identical on every nonce" in md
     assert "no spread" not in md
+
+
+def _with_later_unconfirmed_best(st):
+    later = replace(st.best, iteration=5, files={"mod.rs": "fn a() {}\nlet k = 12;\n"},
+                    delta={"mean_rel_delta": 0.2}, holdout=None)
+    st.confirmed_best, st.best = st.best, later
+    st.confirmed, st.false_positives = [3], [5]
+    return st
+
+
+def test_package_ships_the_confirmed_candidate_not_a_later_best(tmp_path):
+    # mutation: writing state.best's files ships iteration 5, which failed held-out
+    spec, st, store = make(tmp_path)
+    st = _with_later_unconfirmed_best(st)
+    pkg = build_package(spec, st, store)
+    sub = (pkg / "submission" / "mod.rs").read_text()
+    assert "let k = 9;" in sub and "let k = 12;" not in sub
+    assert "let k = 9;" in (pkg / "diff_vs_baseline.patch").read_text()
+    readme = (pkg / "README.md").read_text()
+    # mutation: the confirmed check reading state.best calls the shipped code a false positive
+    assert "beat the baseline on both the training and the held-out" in readme
+    # mutation: dropping the later-best line hides that research moved on (#5)
+    assert "#5" in readme and "best/" in readme
+
+
+def test_package_without_confirmed_best_is_unchanged(tmp_path):
+    # mutation: shipping confirmed_best unconditionally crashes or empties an old job's package
+    spec, st, store = make(tmp_path)          # confirmed_best None, as in an old state.json
+    pkg = build_package(spec, st, store)
+    assert "let k = 9;" in (pkg / "submission" / "mod.rs").read_text()
+    # mutation: computing later_best as state.best without comparing iterations prints the
+    # "research went on" line naming the shipped candidate itself (#3)
+    assert "Research went on" not in (pkg / "README.md").read_text()
+
+
+def test_cancelled_run_with_a_confirmed_candidate_ships_it(tmp_path):
+    # mutation: gating the confirmed slot on status == "won"
+    spec, st, store = make(tmp_path, status="cancelled")
+    st = _with_later_unconfirmed_best(st)
+    pkg = build_package(spec, st, store)
+    assert "let k = 9;" in (pkg / "submission" / "mod.rs").read_text()
+
+
+def test_tree_evidence_walks_from_the_shipped_node_not_the_later_best(tmp_path):
+    # Review Focus 5: Node.best is set when a node is made and never cleared, so #2 can still
+    # be walked after #3 became the training best.
+    # mutation: build_package passing the real state to evidence_draft lists node 3
+    spec, st, store = make(tmp_path)
+    spec = replace(spec, search="anneal")
+    st.nodes = [_node(1, ROOT, "lp", "First", "improved", 0.01, True, best=True),
+                _node(2, 1, "lp", "Second", "won", 0.03, True, best=True),
+                _node(3, 2, "lp", "Third", "improved", 0.05, True, best=True)]
+    st.chains = [Chain(index=0, current=3, best=3, best_score=0.05)]
+    st.hypotheses = [{"iteration": i, "against": i - 1, "title": t, "description": "d",
+                      "strategy_tag": "hybrid", "outcome": o}
+                     for i, t, o in ((1, "Alpha step", "improved"), (2, "Beta step", "won"),
+                                     (3, "Gamma step", "improved"))]
+    st.confirmed_best = replace(st.best, iteration=2)
+    st.best = replace(st.best, iteration=3, holdout=None)
+    st.confirmed = [2]
+    pkg = build_package(spec, st, store)
+    draft = (pkg / "evidence_draft.md").read_text(encoding="utf-8")
+    assert "Alpha step" in draft and "Beta step" in draft
+    assert "Gamma step" not in draft
+
+
+def test_a_later_confirmed_best_that_is_not_shipped_is_not_called_unconfirmed(tmp_path):
+    # A later pass is confirmed but not shipped when its training delta does not clear the
+    # shipped one's (a higher mean with a worst track too far under it), so the README must
+    # not say it failed held-out.
+    # mutation: one "not confirmed" sentence for every later best misreports iteration 5
+    spec, st, store = make(tmp_path)
+    st = _with_later_unconfirmed_best(st)
+    st.confirmed, st.false_positives = [3, 5], []
+    readme = (build_package(spec, st, store) / "README.md").read_text()
+    assert "#5" in readme and "not confirmed" not in readme
+    assert "also confirmed" in readme
+
+
+def test_greedy_evidence_stops_at_the_shipped_candidate(tmp_path):
+    # Greedy one-chain mainnet is not a tree, so evidence_draft lists improved/won hypotheses.
+    # Run to budget, a later improvement (#5, failed held-out) is not in the shipped code (#3).
+    # mutation: listing every improved/won hypothesis describes #5's step in the evidence draft
+    spec, st, store = make(tmp_path)
+    st = _with_later_unconfirmed_best(st)
+    st.hypotheses.append({"iteration": 5, "against": 3, "title": "Later step",
+                          "description": "d", "strategy_tag": "hybrid", "outcome": "improved"})
+    draft = (build_package(spec, st, store)
+             / "evidence_draft.md").read_text(encoding="utf-8")
+    assert "Bump k" in draft and "Later step" not in draft

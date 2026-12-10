@@ -1,6 +1,7 @@
 """Build the hand-back package: files, diff, per-nonce tables, hypothesis log, evidence draft."""
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import json
 import shutil
@@ -14,7 +15,7 @@ from talos.lineage import Node
 from talos.prompts import in_tree, parent_label
 from talos.scoring import (
     NOISE_WORDS, BundleDelta, ScoringError, beats, bundle_delta, focus_sets, noise, select)
-from talos.state import JobSpec, JobState, JobStore
+from talos.state import Candidate, JobSpec, JobState, JobStore, shipped
 from talos.template_start import read_template_root
 from talos.types import NonceResult
 
@@ -114,7 +115,12 @@ def evidence_draft(spec: JobSpec, state: JobState) -> str:
                 .read_text(encoding="utf-8"))
     # deviation from brief: also include outcome "won" (a winning iteration's hypothesis
     # record carries outcome "won", not "improved" — see JobState.confirmed, Task 11)
-    winners = [h for h in state.hypotheses if h.get("outcome") in ("improved", "won")]
+    # Only up to the shipped candidate (`state.best` here): a run that went on to its budget
+    # can have later improvements that are not in the shipped code. In a greedy one-chain job
+    # every improvement became the parent of the next, so these are the steps to it.
+    shipped_at = state.best.iteration if state.best else None
+    winners = [h for h in state.hypotheses if h.get("outcome") in ("improved", "won")
+               and (shipped_at is None or (h.get("iteration") or 0) <= shipped_at)]
     if state.nodes and in_tree(spec.start, spec.search, spec.chains):
         # In a tree, improvements on other chains or branches are not part of the best's method:
         # only the steps from the root down to the best node are. A greedy one-chain mainnet job
@@ -240,7 +246,10 @@ def _hyperparameters_section(spec: JobSpec) -> str:
             "also in hyperparameters.json).\n\n" + "\n".join(lines) + "\n")
 
 
-def _readme(spec: JobSpec, state: JobState, template_missing: bool = False) -> str:
+def _readme(spec: JobSpec, state: JobState, template_missing: bool = False,
+            later_best: Candidate | None = None) -> str:
+    """`state.best` here is the shipped candidate. later_best is the training best when research
+    went past the shipped candidate to one that was not confirmed."""
     confirmed = state.best.iteration in state.confirmed
     false_positive = state.best.iteration in state.false_positives
     head = ("# Talos hand-back\n\n"
@@ -263,6 +272,16 @@ def _readme(spec: JobSpec, state: JobState, template_missing: bool = False) -> s
     else:
         head += ("This candidate was never scored on the held-out nonces; it did not beat the "
                  "baseline on training.\n\n")
+    if later_best is not None:
+        # A later pass is confirmed too but not shipped when its training delta does not clear
+        # the shipped one's (talos/loop.py::Loop._keep_confirmed).
+        why = ("and was also confirmed on the held-out nonces, but its training delta does not "
+               "clear this candidate's" if later_best.iteration in state.confirmed else
+               "but was not confirmed on the held-out nonces")
+        head += (f"Research went on after this candidate was confirmed: iteration "
+                 f"#{later_best.iteration} scored {later_best.delta['mean_rel_delta']:+.3%} on "
+                 f"training {why}. Its code is in best/ in the run directory; this package "
+                 "holds the confirmed candidate.\n\n")
     if spec.start == "template":
         head += ("Written from TIG's empty template; the baseline's code was never shown to the "
                  "LLM.\n\n")
@@ -326,6 +345,12 @@ def _write_report_safely(spec: JobSpec, state: JobState, store: JobStore) -> Non
 
 
 def build_package(spec: JobSpec, state: JobState, store: JobStore) -> Path:
+    """Ships the confirmed candidate if there is one, else the training best. `view` is the
+    state with that candidate as `best`, for everything that describes the submission; the
+    report and the lineage files show the research tree, so they get the real state."""
+    view = dataclasses.replace(state, best=shipped(state))
+    later_best = (state.best if state.best is not None and view.best is not None
+                  and state.best.iteration != view.best.iteration else None)
     pkg = store.run_dir / "package"
     if pkg.exists():
         shutil.rmtree(pkg)
@@ -337,7 +362,7 @@ def build_package(spec: JobSpec, state: JobState, store: JobStore) -> Path:
             encoding="utf-8", newline="\n")
         (pkg / "lineage.md").write_text(lineage_markdown(spec, state),
                                         encoding="utf-8", newline="\n")
-    if state.best is None:
+    if view.best is None:
         (pkg / "README.md").write_text(_readme_no_candidate(spec, state),
                                        encoding="utf-8", newline="\n")
         _write_report_safely(spec, state, store)
@@ -349,26 +374,26 @@ def build_package(spec: JobSpec, state: JobState, store: JobStore) -> Path:
         _write_report_safely(spec, state, store)
         shutil.make_archive(str(store.run_dir / "package"), "zip", pkg)
         return pkg
-    write_submission(spec, state.best.files, pkg / SUBMISSION_DIR)
+    write_submission(spec, view.best.files, pkg / SUBMISSION_DIR)
     template_missing = False
     if spec.start == "template":
         root = read_template_root(store.run_dir / "challenge", spec.challenge)
         template_missing = root is None
         if not template_missing:
             (pkg / "diff_vs_template.patch").write_text(
-                _diff(root, state.best.files, "template"), encoding="utf-8", newline="\n")
+                _diff(root, view.best.files, "template"), encoding="utf-8", newline="\n")
     else:
         (pkg / "diff_vs_baseline.patch").write_text(
-            _diff(state.baseline.files, state.best.files), encoding="utf-8", newline="\n")
+            _diff(state.baseline.files, view.best.files), encoding="utf-8", newline="\n")
     scores = "\n".join(f"# {heading}\n\n{table}"
-                       for heading, table in scores_sections(spec, state, with_noise=True))
+                       for heading, table in scores_sections(spec, view, with_noise=True))
     (pkg / "scores.md").write_text(scores, encoding="utf-8", newline="\n")
     hyps = "\n".join(_hypothesis_line(spec, h) for h in state.hypotheses)
     (pkg / "hypotheses.md").write_text("# Hypotheses\n\n" + hyps + "\n",
                                        encoding="utf-8", newline="\n")
-    (pkg / "evidence_draft.md").write_text(evidence_draft(spec, state),
+    (pkg / "evidence_draft.md").write_text(evidence_draft(spec, view),
                                            encoding="utf-8", newline="\n")
-    (pkg / "README.md").write_text(_readme(spec, state, template_missing),
+    (pkg / "README.md").write_text(_readme(spec, view, template_missing, later_best),
                                    encoding="utf-8", newline="\n")
     if spec.hyperparameters is not None and spec.start != "template":
         (pkg / "hyperparameters.json").write_text(json.dumps(spec.hyperparameters, indent=1),
