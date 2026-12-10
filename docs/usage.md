@@ -136,8 +136,9 @@ next step without improving the job's best reads `kept as the chain's next step`
 
 ### Stop
 
-Press `Ctrl-C` once. Talos stops at the next safe point, packages the best candidate found
-so far, and prints the final status. The job can be resumed later.
+Press `Ctrl-C` once. Talos stops at the next safe point, packages the confirmed candidate if
+there is one and the best candidate so far otherwise, and prints the final status. The job
+can be resumed later.
 
 For a `talos run` started in the background from a script, send one SIGINT instead:
 `kill -INT <pid>`. A plain `kill` (SIGTERM) or `kill -9` ends it without writing the package.
@@ -523,8 +524,10 @@ to a process that has died.
 [docs/json-output.md](json-output.md). The command reads `runs/` only: no config,
 credentials or network. Exit code 0, or 1 with a message on stderr for an unknown job id.
 
-Status is one of `queued`, `measuring_baseline`, `researching`, `confirming`, `won`,
-`exhausted` (a budget ran out; resumable with `--add-*`), `cancelled` (Ctrl-C or one SIGINT before
+Status is one of `queued`, `measuring_baseline`, `researching`, `confirming`, `won` (a
+candidate was confirmed; resumable with `--add-*` when a budget ran out, not after
+`--stop-on-win`), `exhausted` (a budget ran out with no confirmed candidate; resumable with
+`--add-*`), `cancelled` (Ctrl-C or one SIGINT before
 the job had stopped; resumable), `paused`
 (the compute backend was unreachable) or `failed` (the reason is in `state.json` and the last
 lines of `timeline.jsonl`).
