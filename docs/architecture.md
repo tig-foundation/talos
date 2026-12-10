@@ -102,9 +102,10 @@ that beats the baseline with a lower score than the best is recorded as `failed:
 best's mean never decreases. A higher mean bought by regressing one track does not become the best
 (issue #32). Such a candidate is recorded as `failed:score`, with an `error` naming the track,
 which the next prompt's recall block shows. Only a candidate that became the best and beats the
-baseline is checked on held-out (`talos/loop.py::Loop._score_candidate`), so the confirmed
-candidate is always the best. The scoring job applies the same rule before it scores held-out
-(`talos/scoring.py::holdout_decision`). The request carries the best's bar
+baseline is checked on held-out (`talos/loop.py::Loop._score_candidate`), so a candidate is
+the best when it is confirmed. Research goes on after a pass, so a later best can be
+unconfirmed; the package ships `confirmed_best`. The scoring job applies the same rule before
+it scores held-out (`talos/scoring.py::holdout_decision`). The request carries the best's bar
 (`talos/bench.py::EvalRequest`), so a candidate that beats the baseline without clearing it
 comes back with the held-out reason `not_best` and no held-out rows.
 

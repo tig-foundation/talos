@@ -744,9 +744,9 @@ class Loop:
                                    f"{len(results)} not run")
             self._finish_iteration(n, record, improved=False, scored=cand.delta)
             return
-        # Only a candidate that became the best is checked on held-out, so a confirmed candidate
-        # is always state.best. One that beats the baseline without clearing the best fails on
-        # score like any other.
+        # Only a candidate that became the best is checked on held-out, so a candidate is
+        # state.best when it is confirmed (a later best may not be). One that beats the baseline
+        # without clearing the best fails on score like any other.
         wins = beats(base_tr, results, self.rule)
         improved = improves(delta, self._best_bar(), self.rule)
         if improved and self._scoring() == "native":
