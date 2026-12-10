@@ -170,7 +170,8 @@ class JobState:
     # The candidate the package ships: the first confirmed pass, replaced by a later one whose
     # training delta clears it (talos/loop.py::Loop._keep_confirmed). `best` stays the research
     # parent and the bar, so it can move on to an unconfirmed candidate.
-    # None until a pass, and for a state.json written before this field.
+    # None until a pass. A state.json written before this field loads its best here when the
+    # best was confirmed (_confirmed_best).
     confirmed_best: Candidate | None = None
 
     @classmethod
@@ -211,8 +212,18 @@ class JobState:
                    nodes=[Node.from_dict(n) for n in d.get("nodes", [])],
                    chains=[Chain.from_dict(c) for c in d.get("chains", [])],
                    budget_extensions=d.get("budget_extensions", []),
-                   confirmed_best=(Candidate.from_dict(d["confirmed_best"])
-                                   if d.get("confirmed_best") else None))
+                   confirmed_best=_confirmed_best(d))
+
+
+def _confirmed_best(d: dict) -> Candidate | None:
+    """A state.json written before confirmed_best has no key for it. Then a held-out pass ended
+    the job, so a best in `confirmed` is the confirmed candidate; without the backfill every
+    old won job would read as having none."""
+    if "confirmed_best" not in d:
+        best = d.get("best")
+        return (Candidate.from_dict(best)
+                if best and best.get("iteration") in d.get("confirmed", []) else None)
+    return Candidate.from_dict(d["confirmed_best"]) if d["confirmed_best"] else None
 
 
 def shipped(state: JobState) -> Candidate | None:

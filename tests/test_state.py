@@ -251,6 +251,25 @@ def test_confirmed_best_round_trips_and_old_state_loads_none():
     assert JobState.from_dict(old).confirmed_best is None
 
 
+def test_old_won_state_loads_its_best_as_the_confirmed_candidate():
+    # Before confirmed_best, a held-out pass ended the job, so a confirmed best is the one the
+    # package ships. mutation: no backfill leaves confirmed_best None on every old won job;
+    # backfilling without the confirmed check marks a false positive as confirmed; backfilling
+    # when the key is present rewrites a state.json written by this version.
+    st = JobState.fresh(Spend(started_at=0.0))
+    st.status, st.stop_reason = "won", WIN_STOP_REASON
+    st.best = Candidate(3, {"mod.rs": "w"}, "a", [], {"mean_rel_delta": 0.02}, {"title": "w"})
+    st.confirmed = [3]
+    old = json.loads(json.dumps(st.to_dict()))
+    old.pop("confirmed_best")
+    kept = JobState.from_dict(old).confirmed_best
+    assert kept.iteration == 3 and kept.files == {"mod.rs": "w"}
+    fp = dict(old, status="exhausted", stop_reason="iterations", confirmed=[],
+              false_positives=[3])
+    assert JobState.from_dict(fp).confirmed_best is None
+    assert JobState.from_dict(dict(old, confirmed_best=None)).confirmed_best is None
+
+
 def test_shipped_prefers_the_confirmed_candidate():
     # mutation: returning best first ships an unconfirmed later candidate
     st = JobState.fresh(Spend(started_at=0.0))
