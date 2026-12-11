@@ -589,7 +589,8 @@ talos guide
 ```
 
 Prints the guide for a coding agent (Claude Code, Codex, Cursor or any other) that runs Talos
-on your behalf: which commands spend money and need your agreement, how to start a job with
+on your behalf: how to install Talos, what you need before `talos setup`, which commands spend
+money and need your agreement, how to start a job with
 every answer as a flag, how to watch it with `talos status JOB_ID --json` and stop it with one
 SIGINT, how to read the results, and a template for reporting back. Tell your agent "Run
 `talos guide` and follow it." The text is `talos/data/agent_guide.md`, shipped in the package,
