@@ -68,7 +68,7 @@ clone of this repo, `talos --workspace . setup` keeps everything in the clone. S
 
 ### Upgrading
 
-Upgrade with `uv tool upgrade talos-tig`, which keeps the extras you installed. If you use Modal, run
+Upgrade with `uv tool upgrade talos-tig`, which should keep the extras you installed. If you use Modal, run
 `talos deploy` afterwards: each new version needs a redeploy, and until then `talos run`
 pauses before spending and `talos doctor` fails. If a command still reports a missing extra,
 reinstall naming every extra you use, as under Install.
