@@ -105,7 +105,7 @@ followed by a guide to the files in the package. The demo writes to
 | Backend | What you need before setup | Time and cost per iteration |
 |---|---|---|
 | `modal` (default) | A [Modal](https://modal.com) account (the free tier works) and an API token from modal.com/settings/tokens. | Billed by container seconds, with no fixed per-job overhead. |
-| `c3` | Credit on a [C3](https://cthree.cloud) account (`c3 topup`), and either a C3 API key (`c3 apikey create`) or the `c3` CLI logged in with `c3 login`. The CLI must be 0.34.16 or newer (check with `c3 version`). | About 12 minutes of fixed overhead before the first nonce is scored, plus the nonces. One knapsack baseline on 4 nonces cost about £0.02. |
+| `c3` | Credit on a [C3](https://cthree.cloud) account (`c3 topup`), and either a C3 API key (`c3 apikey create`) or the `c3` CLI logged in with `c3 login`. The CLI must be recent: C3 refuses an old one and names the minimum, which was 0.34.16 in December 2026. Check yours with `c3 version`. | About 12 minutes of fixed overhead before the first nonce is scored, plus the nonces. One knapsack baseline on 4 nonces cost about £0.02. |
 | `local` | Docker running on this machine. The first run per challenge pulls a 13 GB image. GPU challenges need the NVIDIA container toolkit and have not been tested on this backend yet. | Free. About 3 minutes for one knapsack build and 4 nonces on a 16-core machine. The first run per challenge also takes about 90 seconds of setup after the image is pulled. |
 
 Timings and details per backend are in
