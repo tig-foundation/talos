@@ -1,7 +1,9 @@
 # Driving Talos from a coding agent
 
 This guide is for a coding agent (Claude Code, Codex, Cursor, Gemini CLI, Aider or any other)
-that runs Talos on a user's behalf. It is printed by `talos guide`. Follow it in order.
+that runs Talos on a user's behalf. It is printed by `talos guide`. Follow it in order. The
+README is written for people; this guide is the version for agents, so figures here carry
+MEASURED or ESTIMATE labels. Pass the labels on when you quote a figure to the user.
 
 ## 1. What Talos does and does not do
 
@@ -19,32 +21,76 @@ that runs Talos on a user's behalf. It is printed by `talos guide`. Follow it in
   `~/.talos/workspace`. `talos setup` prints `Workspace: <path>`, and `talos run` and
   `talos demo` print absolute result paths. Use one workspace for all commands of a job; if you
   are unsure which one applies, pass `--workspace` on every command.
-- `talos --version` prints the installed version.
 
-## 2. Spending rules
+## 2. Installing
 
-| Spends nothing | `talos guide`, `talos demo`, `talos status`, `talos show`, `talos diff`, `talos report`, `talos check-updates` (reads GHCR over the network), `talos compile --backend local` |
+Check first: `talos --version` prints the installed version. If Talos is missing, it needs
+[uv](https://docs.astral.sh/uv/) and nothing Rust- or CUDA-related:
+
+```
+uv tool install --python 3.12 'talos-tig[modal,anthropic]'
+```
+
+- The extras are `modal` (the Modal backend) and `anthropic` (the `anthropic` provider). The
+  `c3` and `local` backends and every other provider need none. Ask the user which backend and
+  provider they will use, and name every extra they need in one command: MEASURED 2026-10-27,
+  `uv tool install 'talos-tig[anthropic]'` over an install made with `[modal]` removed the
+  Modal client.
+- A command that needs a missing extra exits with code 2 and prints the install command.
+- The current `main` installs with
+  `uv tool install --python 3.12 'talos-tig[modal,anthropic] @ git+https://github.com/FibonAdithya/talos'`.
+  MEASURED 2026-10-27 with a local `git+file://` URL only; the GitHub URL has not been run.
+- `pip install 'talos-tig[modal,anthropic]'` in a virtual environment (Python 3.10 or newer) is
+  expected to work but has not been run against a PyPI release that has the extras. `pipx` has
+  not been tried.
+- Upgrading: `uv tool upgrade talos-tig` keeps the installed extras (MEASURED 2026-10-27, uv
+  0.11.26, local wheel; not yet run against a PyPI release). On Modal every new version needs
+  `talos deploy` (see section 4); until then `talos run` pauses before spending and
+  `talos doctor` fails.
+- On Windows, see https://github.com/FibonAdithya/talos/blob/main/docs/windows.md.
+
+## 3. What the user needs before setup
+
+`talos setup` is interactive and stores credentials, so the user runs it, not you. Tell them
+what it will ask for:
+
+| Backend | What the user needs |
 |---|---|
-| **No compute, one small LLM call** | `talos doctor` |
-| **Spends money** | `talos run`, `talos doctor --full`, `talos compile` on the modal or c3 backend |
-| **Changes the user's Modal account, no compute** | `talos deploy`: redeploys the Modal app; run it, after asking, when Talos or `talos doctor` says the deployed app was built from different Talos code |
-| **The user runs it, not you** | `talos setup`: it is interactive and stores credentials |
+| `modal` (default) | A Modal account (the free tier works) and an API token from modal.com/settings/tokens. |
+| `c3` | Credit on a C3 account (`c3 topup`), and a C3 API key (`c3 apikey create`) or the `c3` CLI logged in with `c3 login`. MEASURED 2026-12-11: C3 refuses CLI v0.20.0 with "Minimum required: v0.34.16"; check with `c3 version`. |
+| `local` | Docker running on this machine. The first run per challenge pulls a 13 GB image. GPU challenges also need the NVIDIA container toolkit and are unverified on this backend. |
+
+For the LLM provider they need an API key (`anthropic`, `openai`, `google`, `openrouter`,
+`custom`) or a logged-in `claude` or `codex` CLI on `PATH` (`claude-cli`, `codex-cli`). The
+provider table at https://github.com/FibonAdithya/talos/blob/main/README.md#pick-an-llm-provider
+lists the environment variables and default models.
+
+## 4. Spending rules
+
+| Command | What it spends |
+|---|---|
+| `talos guide`, `talos demo`, `talos status`, `talos show`, `talos diff`, `talos report`, `talos check-updates` (reads GHCR over the network), `talos compile --backend local` | Nothing |
+| `talos doctor` | No compute, one small LLM call |
+| `talos run`, `talos doctor --full`, `talos compile` on the modal or c3 backend | **Money** |
+| `talos deploy` | No compute, but it changes the user's Modal account: it redeploys the Modal app. Run it, after asking, when Talos or `talos doctor` says the deployed app was built from different Talos code |
+| `talos setup` | **The user runs it, not you**: it is interactive and stores credentials |
 
 Rules:
 
-1. Before any command in the "spends money" row, tell the user which budgets you will pass and
-   wait for them to agree. Do not pick budgets on your own.
+1. Before any command that spends money, tell the user which budgets you will pass and wait
+   for them to agree. Do not pick budgets on your own.
 2. Never pass an `--add-*` flag (`--add-iterations`, `--add-hours`, `--add-usd`,
    `--add-compute-usd`) without the user's agreement. They raise a job's budget.
 3. Never run `talos doctor --full --yes` without asking: it compiles and scores a real baseline
-   outside any job budget.
+   outside any job budget. For knapsack on C3 it cost £0.02 and took 12 min 20 s (MEASURED
+   2026-09-15); the figures it shows for other combinations are ESTIMATE (unverified).
 4. If there is no `talos.config.json`, stop and ask the user to run `talos setup`. Then run
    `talos doctor` and fix what it reports before starting a job.
 5. To try Talos with no account and no spend, run `talos demo --delay 0`. Its LLM and scores
    are scripted: its `won` status and package show what a real job produces, and there is
    nothing in it to submit. Say so when you report a demo.
 
-## 3. Starting a job
+## 5. Starting a job
 
 Ask the user for the challenge, the direction and the budgets. Then run, with every answer as a
 flag so nothing prompts:
@@ -95,15 +141,15 @@ ESTIMATE (unverified); the figures they come from are labelled.
 
 | Backend | Time per iteration | Starting point to propose |
 |---|---|---|
-| `local` | about 3 minutes for one knapsack build and 4 nonces (MEASURED 2026-09-25 on a 16-core, 30 GB machine) | `--budget-iterations 5 --budget-hours 1` (ESTIMATE (unverified)) |
-| `c3` | about 12 minutes of fixed overhead per iteration plus the nonces (MEASURED 2026-09-14); one knapsack baseline cost £0.02 (MEASURED 2026-09-15) | `--budget-iterations 5 --budget-hours 3 --budget-compute-usd 5` (ESTIMATE (unverified)) |
+| `local` | about 3 minutes for one knapsack build and 4 nonces (MEASURED 2026-09-25 on a 16-core, 30 GB machine); the first run per challenge adds 90 s of setup once the image is pulled (MEASURED 2026-09-25, same machine) | `--budget-iterations 5 --budget-hours 1` (ESTIMATE (unverified)) |
+| `c3` | about 12 minutes of fixed overhead per iteration plus the nonces (MEASURED 2026-09-14); one knapsack baseline on 2 training and 2 held-out nonces cost £0.02 (MEASURED 2026-09-15) | `--budget-iterations 5 --budget-hours 3 --budget-compute-usd 5` (ESTIMATE (unverified)) |
 | `modal` | not measured | `--budget-iterations 5 --budget-hours 2 --budget-compute-usd 5` (ESTIMATE (unverified)) |
 
 GPU challenges cost far more per nonce: on hypergraph an L40 spends about 10 minutes per
 nonce-per-track on the baseline (MEASURED 2026-09-25). Keep `--nonces` at its default of 8 or
 lower there, and say so to the user.
 
-## 4. Monitoring a job
+## 6. Monitoring a job
 
 A job runs for minutes to hours. Run it in the background with its output in a log file, and
 record the process id. `$!` is only set in the shell that started the job, so print it in the
@@ -140,27 +186,30 @@ gone, has died. Tell the user, and resume it only if they agree (resuming spends
 
 ### Stopping
 
-Send one SIGINT to the process id you recorded: `kill -INT <pid>` on Linux and macOS. Talos stops
-at the next safe point, writes the package with status `cancelled` and exits. On C3 and local it
-cancels the compute job in flight; on Modal, and for an LLM call in flight, it waits for that
-call to finish, which can take minutes. Send it once and wait for the process to exit. Never
-use `kill -9` or a plain `kill` (SIGTERM): the package is then not written. A SIGINT before the
-research loop starts (during the image pull or the capacity probe, say) exits with code 130. If
-the job summary had already been printed, the job is left `cancelled` and
-`talos run --resume JOB_ID` continues it; before that, nothing is written. A SIGINT while the
-package is being written also exits 130, and the job keeps the status it stopped with. On
-Windows there is no tested way to interrupt a background job; run it in the foreground, or rely
-on the budgets to stop it.
+Send one SIGINT to the process id you recorded: `kill -INT <pid>` on Linux and macOS. Send it
+once and wait for the process to exit.
+
+- Talos stops at the next safe point, writes the package with status `cancelled` and exits.
+- On C3 and local it cancels the compute job in flight. On Modal, and for an LLM call in
+  flight, it waits for that call to finish, which can take minutes.
+- Never use `kill -9` or a plain `kill` (SIGTERM): the package is then not written.
+- A SIGINT before the research loop starts (during the image pull or the capacity probe, say)
+  exits with code 130. If the job summary had already been printed, the job is left
+  `cancelled` and `talos run --resume JOB_ID` continues it; before that, nothing is written.
+- A SIGINT while the package is being written also exits 130, and the job keeps the status it
+  stopped with.
+- On Windows there is no tested way to interrupt a background job; run it in the foreground, or
+  rely on the budgets to stop it.
 
 ### Resuming
 
 `talos run --resume JOB_ID` continues a `cancelled`, `paused` or `failed` job, or a job whose
 process died. It keeps the job's settings and spend, and it spends money, so ask the user first
-(section 2). An `exhausted` job, or a `won` job that ran out of budget, continues only with an
+(section 4). An `exhausted` job, or a `won` job that ran out of budget, continues only with an
 `--add-*` flag, and those need the user's agreement too. A `won` job stopped by `--stop-on-win`
 cannot be continued.
 
-## 5. Reading results
+## 7. Reading results
 
 - `talos show JOB_ID --json`: the training best's hypothesis, training delta, worst track,
   per-track deltas and held-out result. `--iteration N` shows another iteration; pass
@@ -185,7 +234,7 @@ What counts:
 - Look at the worst track as well as the mean. A positive mean with a negative worst track helps
   one track at another's expense.
 
-## 6. Reporting back to the user
+## 8. Reporting back to the user
 
 When the job stops, report in this shape. Take the values from `talos status JOB_ID --json` and
 `talos show JOB_ID --json`.
@@ -204,7 +253,7 @@ submit anything unless `confirmed_best` is set on a real job (not a demo).
 After a demo, the next step is for the user to run `talos setup` themselves (it asks for
 credentials interactively), then for you to run `talos doctor`.
 
-## 7. Troubleshooting
+## 9. Troubleshooting
 
 Run `talos doctor` first: it checks the config, the LLM credential, the backend, mainnet and the
 dev images, and says what to fix. Known failures, by the message Talos prints, are in
