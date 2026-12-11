@@ -167,8 +167,9 @@ submit, and `talos run --resume <job_id> --add-iterations N` (or another `--add-
 continues it with more budget. A job that confirmed a candidate ends `won`.
 
 When the job stops, open `runs/<job_id>/package/report.html` in a browser to see how the
-search went (see [Where results land](#where-results-land)). Watching, stopping, resuming and
-submitting are covered in
+search went (see
+[Where results land](https://github.com/FibonAdithya/talos#where-results-land)). Watching,
+stopping, resuming and submitting are covered in
 [Running a job](https://github.com/FibonAdithya/talos/blob/main/docs/usage.md#running-a-job).
 
 ## Challenges
